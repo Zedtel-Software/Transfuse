@@ -98,6 +98,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    # No checkout here, so the server/ working directory set above does not exist.
+    defaults:
+      run:
+        working-directory: .
     steps:
       - uses: actions/download-artifact@v7
         with:
