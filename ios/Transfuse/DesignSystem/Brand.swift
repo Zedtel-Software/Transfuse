@@ -1,29 +1,26 @@
 import SwiftUI
 
-/// The Transfuse app mark: the design's rounded tile with a ring, re-coloured in Zedtel
-/// teal with the gold dot borrowed from the Zedtel "t".
+/// The Transfuse app mark: a cream ring and a gold dot on a night-green tile, as on the
+/// Zedtel Software site. Proportions come from its 512-point drawing.
 struct TransfuseMark: View {
     var size: CGFloat = 30
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-            .fill(LinearGradient(
-                colors: [Palette.Zedtel.tealLight, Palette.Zedtel.teal],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            ))
+        RoundedRectangle(cornerRadius: size * 0.2, style: .continuous)
+            .fill(Color(red: 12 / 255, green: 43 / 255, blue: 38 / 255))
             .frame(width: size, height: size)
             .overlay {
                 Circle()
-                    .strokeBorder(Palette.Zedtel.cream, lineWidth: max(2, size * 0.085))
-                    .frame(width: size * 0.38, height: size * 0.38)
+                    .strokeBorder(Color(red: 1, green: 253 / 255, blue: 247 / 255), lineWidth: size * 0.129)
+                    .frame(width: size * 0.605, height: size * 0.605)
+                    .position(x: size * 0.4375, y: size * 0.531)
             }
-            .overlay(alignment: .topTrailing) {
+            .overlay {
                 Circle()
-                    .fill(Palette.Zedtel.gold)
-                    .frame(width: size * 0.16, height: size * 0.16)
-                    .padding(size * 0.16)
+                    .fill(Color(red: 233 / 255, green: 171 / 255, blue: 53 / 255))
+                    .frame(width: size * 0.18, height: size * 0.18)
+                    .position(x: size * 0.75, y: size * 0.219)
             }
-            .shadow(color: Palette.Zedtel.teal.opacity(0.4), radius: size * 0.2, y: size * 0.1)
             .accessibilityHidden(true)
     }
 }
