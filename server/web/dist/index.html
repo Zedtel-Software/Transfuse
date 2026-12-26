@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Transfuse Server</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%230f6b5c'/%3E%3Ccircle cx='16' cy='16' r='5.5' fill='none' stroke='%23fffdf7' stroke-width='3'/%3E%3Ccircle cx='24' cy='8' r='3' fill='%23c98a12'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div id="login" class="login" hidden>
+    <form class="card login-card" id="login-form">
+      <div class="brand big"><span class="mark"></span><div><b>Transfuse</b><small>by <span class="zedtel">zed<i>t</i>el</span></small></div></div>
+      <h1>Server</h1>
+      <p class="muted" id="login-name"></p>
+      <label>Password<input type="password" id="password" autocomplete="current-password" autofocus></label>
+      <p class="error" id="login-error"></p>
+      <button class="primary" type="submit">Sign in</button>
+    </form>
+  </div>
+
+  <div id="app" hidden>
+    <header class="top">
+      <div class="brand"><span class="mark"></span><div><b>Transfuse Server</b><small>by <span class="zedtel">zed<i>t</i>el</span></small></div></div>
+      <nav id="tabs">
+        <button data-tab="scheduled" class="on">Scheduled</button>
+        <button data-tab="library">Library</button>
+        <button data-tab="channels">Channels</button>
+        <button data-tab="storage">Storage</button>
+        <button data-tab="exits">VPN Exits</button>
+        <button data-tab="logs">Logs</button>
+      </nav>
+      <div class="status" id="status"></div>
+    </header>
+
+    <main>
+      <section id="tab-scheduled">
+        <div class="section-head">
+          <h2>Scheduled</h2>
+          <button class="primary" id="new-recording">+ Schedule Recording</button>
+        </div>
+        <div id="conflicts"></div>
+        <h3 class="eyebrow">Recording now</h3>
+        <div id="recording-now" class="list"></div>
+        <h3 class="eyebrow">Upcoming</h3>
+        <div id="upcoming" class="list"></div>
+        <h3 class="eyebrow">Series</h3>
+        <div id="series" class="list"></div>
+      </section>
+
+      <section id="tab-library" hidden>
+        <div class="section-head"><h2>Library</h2><input id="library-filter" placeholder="Filter recordings"></div>
+        <div id="library" class="grid"></div>
+      </section>
+
+      <section id="tab-channels" hidden>
+        <div class="section-head"><h2>Channels</h2></div>
+        <div class="card import">
+          <div>
+            <h3>Import M3U playlist</h3>
+            <p class="muted">Paste a .m3u / .m3u8 URL or choose a file. Replaces previously imported channels.</p>
+          </div>
+          <form id="m3u-form" class="row">
+            <input id="m3u-url" placeholder="https://provider.example/playlist.m3u8">
+            <button class="primary">Import URL</button>
+            <label class="button">Choose File<input type="file" id="m3u-file" accept=".m3u,.m3u8,text/plain" hidden></label>
+          </form>
+          <div>
+            <h3>Import XMLTV guide</h3>
+            <p class="muted">Programmes match channels by tvg-id.</p>
+          </div>
+          <form id="xmltv-form" class="row">
+            <input id="xmltv-url" placeholder="https://provider.example/epg.xml">
+            <button class="primary">Import URL</button>
+            <label class="button">Choose File<input type="file" id="xmltv-file" accept=".xml,text/xml" hidden></label>
+          </form>
+        </div>
+        <div id="channels" class="list"></div>
+      </section>
+
+      <section id="tab-storage" hidden>
+        <div class="section-head">
+          <h2>Recording Storage</h2>
+          <button class="primary" id="new-storage">+ Add Storage</button>
+        </div>
+        <p class="muted">Choose where new recordings are saved. Network shares are written directly; cloud targets (rclone) record locally, then upload. If a target is offline, Transfuse falls back to the Local DVR.</p>
+        <div id="storage" class="list"></div>
+      </section>
+
+      <section id="tab-exits" hidden>
+        <div class="section-head">
+          <h2>VPN Exits</h2>
+          <button class="primary" id="new-exit">+ Add Exit</button>
+        </div>
+        <p class="muted">Route individual channels and streams through a VPN location: pick one per channel under Channels, and per station or podcast in the app. WireGuard runs inside the server. OpenVPN locations run as a Gluetun container whose HTTP proxy you add here (see the README).</p>
+        <div id="exits" class="list"></div>
+      </section>
+
+      <section id="tab-logs" hidden>
+        <div class="section-head">
+          <h2>Logs</h2>
+          <div class="row">
+            <select id="log-level"><option value="debug">Debug</option><option value="info" selected>Info</option><option value="warn">Warnings</option><option value="error">Errors</option></select>
+            <input id="log-filter" placeholder="Filter text">
+            <button id="logout" class="ghost">Sign out</button>
+          </div>
+        </div>
+        <pre id="logs" class="logs"></pre>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="schedule-dialog">
+    <form method="dialog" id="schedule-form" class="dialog">
+      <h2>Schedule Recording</h2>
+      <label>Channel<select id="s-channel"></select></label>
+      <label>Or stream URL<input id="s-url" placeholder="http://… (optional when a channel is chosen)"></label>
+      <label>Title<input id="s-title" placeholder="Programme name"></label>
+      <div class="row">
+        <label>Start<input type="datetime-local" id="s-start" required></label>
+        <label>Minutes<input type="number" id="s-minutes" value="60" min="1" max="1440" required></label>
+      </div>
+      <fieldset>
+        <legend>Repeat (series)</legend>
+        <div class="days" id="s-days"></div>
+      </fieldset>
+      <p class="error" id="s-error"></p>
+      <div class="row end">
+        <button value="cancel" class="ghost" formnovalidate>Cancel</button>
+        <button value="ok" class="primary" id="s-submit">Schedule</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="exit-dialog">
+    <form method="dialog" id="exit-form" class="dialog">
+      <h2>Add VPN Exit</h2>
+      <div class="row">
+        <label>Name<input id="x-name" placeholder="New York" required></label>
+        <label>Country<input id="x-country" placeholder="US" maxlength="2" style="width:5em"></label>
+      </div>
+      <label>Kind<select id="x-kind">
+        <option value="wireguard">WireGuard (config file from your VPN provider)</option>
+        <option value="http">HTTP proxy (e.g. Gluetun running OpenVPN)</option>
+        <option value="socks5">SOCKS5 proxy</option>
+      </select></label>
+      <div id="x-wireguard">
+        <label>WireGuard config<textarea id="x-config" rows="9" placeholder="[Interface]&#10;PrivateKey = …&#10;Address = 10.64.0.2/32&#10;DNS = 10.64.0.1&#10;&#10;[Peer]&#10;PublicKey = …&#10;Endpoint = us-nyc-wg-301.example.net:51820&#10;AllowedIPs = 0.0.0.0/0"></textarea></label>
+        <label class="button">Choose .conf File<input type="file" id="x-file" accept=".conf,text/plain" hidden></label>
+      </div>
+      <label id="x-proxy" hidden>Proxy address<input id="x-url" placeholder="http://gluetun-us:8888 or socks5://user:pass@host:1080"></label>
+      <p class="muted small">The private key and proxy password stay on the server; the apps only see the name and location.</p>
+      <p class="error" id="x-error"></p>
+      <div class="row end">
+        <button value="cancel" class="ghost" formnovalidate>Cancel</button>
+        <button value="ok" class="primary" id="x-submit">Add</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="storage-dialog">
+    <form method="dialog" id="storage-form" class="dialog">
+      <h2>Add Storage</h2>
+      <label>Name<input id="st-name" placeholder="NAS" required></label>
+      <label>Storage<select id="st-kind"></select></label>
+      <p class="muted small" id="st-about"></p>
+      <label id="st-path-row">Folder on the server<input id="st-path" placeholder="/mnt/nas/Transfuse"></label>
+      <div id="st-fields"></div>
+      <label id="st-remote-row" hidden>Remote<select id="st-remote"></select></label>
+      <label id="st-folder-row" hidden>Folder<input id="st-folder" placeholder="Transfuse"></label>
+      <label class="check"><input type="checkbox" id="st-use" checked> Record new shows here</label>
+      <p class="muted small">The server writes a test file before adding it. Passwords are stored obscured in the server's rclone.conf.</p>
+      <p class="error" id="st-error"></p>
+      <div class="row end">
+        <button value="cancel" class="ghost" formnovalidate>Cancel</button>
+        <button value="ok" class="primary" id="st-submit">Add</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="watch-dialog" class="watch">
+    <div class="watch-head"><div><b id="w-title"></b><small id="w-sub"></small></div><button id="w-close" class="ghost">Close</button></div>
+    <div class="player">
+      <video id="video" controls playsinline></video>
+      <button id="skip" class="skip" hidden>Skip Ads ⏭</button>
+    </div>
+    <div class="markers" id="markers"></div>
+    <p class="muted small" id="w-note"></p>
+  </dialog>
+
+  <!-- hls.js 1.7.3 (Apache-2.0), bundled so playback works without internet access -->
+  <script src="vendor/hls.light.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

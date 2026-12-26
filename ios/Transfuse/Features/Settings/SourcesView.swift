@@ -1,0 +1,357 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Settings › Sources & Integrations (design 4a): Jellyfin, Transfuse/UHF server, M3U import,
+/// local files, Trakt, TheTVDB, OpenSubtitles, their API keys, and VPN exits.
+struct SourcesView: View {
+    /// Pushed from the Settings hub (no own navigation stack or Done button).
+    var embedded = false
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
+    @State private var groups = MockData.integrationGroups
+    @State private var importing: Integration?
+    @State private var showsServer = false
+    @State private var showsJellyfin = false
+    @State private var showsCalibre = false
+    @State private var showsTrakt = false
+    @State private var showsTVDB = false
+    @State private var showsOpenSubtitles = false
+    @State private var showsKeys = false
+
+    var body: some View {
+        if embedded {
+            content
+        } else {
+            NavigationStack {
+                content.toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
+            }
+        }
+    }
+
+    private var content: some View {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Connect libraries, live-TV servers, metadata providers and your VPN.")
+                            .font(.zed(14)).foregroundStyle(Palette.textSecondary)
+                        HStack(spacing: 5) {
+                            Text("Live TV and Web Radio from").font(.zed(12)).foregroundStyle(Palette.textTertiary)
+                            ZedtelLogo(fontSize: 12)
+                        }
+                    }
+                    .padding(.bottom, 6)
+
+                    ForEach(groups.indices, id: \.self) { g in
+                        VStack(alignment: .leading, spacing: 9) {
+                            Eyebrow(text: groups[g].label)
+                            GroupCard {
+                                ForEach(groups[g].rows.indices, id: \.self) { r in
+                                    IntegrationRow(row: display(groups[g].rows[r])) { tap(group: g, row: r) }
+                                        .overlay(alignment: .top) {
+                                            if r > 0 { Rectangle().fill(Palette.hairline).frame(height: 1) }
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 900)
+                .frame(maxWidth: .infinity)
+            }
+            .background(Palette.background.ignoresSafeArea())
+            .navigationTitle("Sources & Integrations")
+            .navigationBarTitleDisplayMode(.large)
+            .sheet(isPresented: $showsServer) { ServerConnectView() }
+            .sheet(isPresented: $showsJellyfin) { JellyfinConnectView() }
+            .sheet(isPresented: $showsCalibre) { CalibreConnectView() }
+            .sheet(isPresented: $showsTrakt) { TraktConnectView() }
+            .sheet(isPresented: $showsTVDB) { TVDBSettingsView() }
+            .sheet(isPresented: $showsOpenSubtitles) { OpenSubtitlesSettingsView() }
+            .sheet(isPresented: $showsKeys) { NavigationStack { APIKeysView() } }
+            .fileImporter(
+                isPresented: Binding(get: { importing != nil }, set: { if !$0 { importing = nil } }),
+                allowedContentTypes: allowedTypes
+            ) { result in
+                if case .success(let url) = result, let id = importing?.id {
+                    markConnected(id, detail: url.lastPathComponent)
+                }
+                importing = nil
+            }
+    }
+
+    private var allowedTypes: [UTType] {
+        let names = ["m3u", "m3u8"]
+        return names.compactMap { UTType(filenameExtension: $0) } + [.plainText]
+    }
+
+    private static let serverRow = "Transfuse Server"
+
+    private static let jellyfinRow = "Jellyfin"
+    private static let calibreRow = "Calibre"
+    private static let vpnRow = "VPN Exits"
+    private static let traktRow = "Trakt"
+    private static let tvdbRow = "TheTVDB"
+    private static let openSubtitlesRow = "OpenSubtitles"
+    private static let keysRow = "API Keys"
+
+    private func displayTrakt(_ row: Integration) -> Integration {
+        var row = row
+        switch model.trakt.state {
+        case .needsKeys:
+            row.actionTitle = "Add Key"
+            row.detail = "Needs the app's Trakt client ID and secret"
+        case .signedIn:
+            row.action = .connected
+            row.actionTitle = "Connected"
+            row.detail = model.trakt.username.map { "Scrobbling as \($0)" } ?? "Scrobbling what you watch"
+        case .signingIn(let code):
+            row.actionTitle = "Waiting…"
+            row.detail = "Enter \(code.userCode) at trakt.tv/activate"
+        case .failed(let reason):
+            row.actionTitle = "Retry"
+            row.detail = reason
+        case .signedOut:
+            break
+        }
+        return row
+    }
+
+    /// Rows that only need their API key.
+    private func keyed(_ row: Integration, available: Bool, on: String) -> Integration {
+        var row = row
+        if available {
+            row.action = .connected
+            row.actionTitle = "On"
+            row.detail = on
+        } else {
+            row.actionTitle = "Add Key"
+        }
+        return row
+    }
+
+    /// The Transfuse Server and Jellyfin rows show the real connections.
+    private func display(_ row: Integration) -> Integration {
+        if row.name == Self.jellyfinRow { return displayJellyfin(row) }
+        if row.name == Self.calibreRow { return displayCalibre(row) }
+        if row.name == Self.vpnRow { return displayVPN(row) }
+        if row.name == Self.traktRow { return displayTrakt(row) }
+        if row.name == Self.tvdbRow { return keyed(row, available: APIKeys.hasTVDB, on: "\(model.tvdb.matches.count) recordings matched") }
+        if row.name == Self.openSubtitlesRow {
+            let who = model.openSubtitles.username.map { "Signed in as \($0)" } ?? "5 downloads a day without an account"
+            return keyed(row, available: APIKeys.hasOpenSubtitles, on: who)
+        }
+        guard row.name == Self.serverRow else { return row }
+        var row = row
+        let server = model.server
+        switch server.state {
+        case .connected:
+            row.action = .connected
+            row.actionTitle = "Connected"
+            row.detail = "\(server.name) · \(server.channels.count) channels · \(server.library.count) recordings"
+        case .connecting:
+            row.action = .connect
+            row.actionTitle = "Connecting…"
+            row.detail = server.baseURL?.host() ?? "Connecting…"
+        case .needsPassword:
+            row.action = .connect
+            row.actionTitle = "Sign In"
+            row.detail = "\(server.name) needs its password"
+        case .offline(let reason):
+            row.action = .connect
+            row.actionTitle = "Retry"
+            row.detail = "Offline · \(reason)"
+        case .notConfigured:
+            row.action = .connect
+            row.actionTitle = "Connect"
+            row.detail = "Your DVR · live TV recordings"
+        }
+        return row
+    }
+
+    private func displayCalibre(_ row: Integration) -> Integration {
+        var row = row
+        let calibre = model.calibre
+        switch calibre.state {
+        case .connected:
+            row.action = .connected
+            row.actionTitle = "Connected"
+            row.detail = "\(calibre.name) · \(model.shelf.books.count) on this device"
+        case .connecting:
+            row.action = .connect
+            row.actionTitle = "Connecting…"
+            row.detail = calibre.baseURL?.host() ?? "Connecting…"
+        case .signedOut:
+            row.action = .connect
+            row.actionTitle = "Sign In"
+            row.detail = "\(calibre.name) needs your password"
+        case .offline(let reason):
+            row.action = .connect
+            row.actionTitle = "Retry"
+            row.detail = "Offline · \(reason)"
+        case .notConfigured:
+            row.action = .connect
+            row.actionTitle = "Connect"
+            row.detail = "Your ebook library (content server or OPDS)"
+        }
+        return row
+    }
+
+    /// VPN routing lives on the Transfuse Server (per channel, station or podcast).
+    private func displayVPN(_ row: Integration) -> Integration {
+        var row = row
+        let server = model.server
+        if server.status?.vpnExits == true {
+            row.action = server.exits.isEmpty ? .connect : .connected
+            row.actionTitle = server.exits.isEmpty ? "Add" : "Manage"
+            row.detail = server.exits.isEmpty ? "No exits yet · add WireGuard or a proxy"
+                : server.exits.map { "\($0.flag) \($0.name)" }.joined(separator: " · ")
+        } else {
+            row.action = .connect
+            row.actionTitle = "Set Up"
+            row.detail = server.isConnected ? "Update your Transfuse Server for VPN exits" : "Needs a Transfuse Server"
+        }
+        return row
+    }
+
+    private func displayJellyfin(_ row: Integration) -> Integration {
+        var row = row
+        let jellyfin = model.jellyfin
+        switch jellyfin.state {
+        case .connected:
+            row.action = .connected
+            row.actionTitle = "Connected"
+            row.detail = "\(jellyfin.serverName ?? "Jellyfin") · \(jellyfin.movieCount) movies · \(jellyfin.showCount) shows"
+        case .connecting:
+            row.action = .connect
+            row.actionTitle = "Connecting…"
+            row.detail = jellyfin.baseURL?.host() ?? "Connecting…"
+        case .signedOut:
+            row.action = .connect
+            row.actionTitle = "Sign In"
+            row.detail = "\(jellyfin.userName ?? "Your session") ended · sign in again"
+        case .offline(let reason):
+            row.action = .connect
+            row.actionTitle = "Retry"
+            row.detail = "Offline · \(reason)"
+        case .notConfigured:
+            row.action = .connect
+            row.actionTitle = "Connect"
+            row.detail = "Movies, shows and music"
+        }
+        return row
+    }
+
+    private func tap(group g: Int, row r: Int) {
+        let row = groups[g].rows[r]
+        if row.name == Self.serverRow {
+            showsServer = true
+            return
+        }
+        if row.name == Self.jellyfinRow {
+            showsJellyfin = true
+            return
+        }
+        if row.name == Self.calibreRow {
+            showsCalibre = true
+            return
+        }
+        if row.name == Self.vpnRow {
+            showsServer = true // VPN Exits are in the server's settings
+            return
+        }
+        switch row.name {
+        case Self.traktRow: showsTrakt = true; return
+        case Self.tvdbRow: showsTVDB = true; return
+        case Self.openSubtitlesRow: showsOpenSubtitles = true; return
+        case Self.keysRow: showsKeys = true; return
+        default: break
+        }
+        switch row.action {
+        case .connected: break
+        case .connect:
+            // Placeholder for the OAuth / API-key flow.
+            markConnected(row.id, detail: row.detail)
+        case .chooseFile:
+            importing = row
+        }
+    }
+
+    private func markConnected(_ id: Integration.ID, detail: String) {
+        for g in groups.indices {
+            if let r = groups[g].rows.firstIndex(where: { $0.id == id }) {
+                groups[g].rows[r].action = .connected
+                groups[g].rows[r].actionTitle = "Connected"
+                groups[g].rows[r].detail = detail
+            }
+        }
+    }
+}
+
+private struct IntegrationRow: View {
+    var row: Integration
+    var action: () -> Void
+    /// Still tappable when connected (opens the row's settings).
+    var managesConnection: Bool {
+        ["Transfuse Server", "Jellyfin", "Calibre", "VPN Exits", "Trakt", "TheTVDB", "OpenSubtitles", "API Keys"].contains(row.name)
+    }
+
+    var body: some View {
+        HStack(spacing: 15) {
+            LetterTile(letter: row.letter, hue: row.hue)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name).font(.zed(15.5, .semibold)).lineLimit(1).minimumScaleFactor(0.85).foregroundStyle(Palette.textPrimary)
+                Text(row.detail).font(.zed(12.5)).lineLimit(1).foregroundStyle(Palette.textSecondary)
+            }
+            Spacer(minLength: 8)
+            Button(action: action) {
+                ViewThatFits(in: .horizontal) {
+                    actionLabel(iconOnly: false)
+                    actionLabel(iconOnly: true)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(row.action == .connected && !managesConnection)
+            .accessibilityLabel(row.actionTitle)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 11)
+    }
+
+    @ViewBuilder private func actionLabel(iconOnly: Bool) -> some View {
+        switch row.action {
+        case .connected:
+            Label(row.actionTitle, systemImage: "checkmark")
+                .labelStyle(AdaptiveLabelStyle(iconOnly: iconOnly))
+                .font(.zed(13.5, .semibold))
+                .foregroundStyle(Palette.success)
+                .padding(.horizontal, 14)
+                .frame(height: 38)
+                .background(Palette.success.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Palette.success.opacity(0.4), lineWidth: 1))
+        case .chooseFile:
+            Label(row.actionTitle, systemImage: "square.and.arrow.up")
+                .labelStyle(AdaptiveLabelStyle(iconOnly: iconOnly))
+                .font(.zed(13.5, .semibold))
+                .foregroundStyle(Palette.textPrimary)
+                .padding(.horizontal, 14)
+                .frame(height: 38)
+                .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        case .connect:
+            Text(row.actionTitle)
+                .font(.zed(13.5, .semibold))
+                .foregroundStyle(Palette.primaryButtonText)
+                .padding(.horizontal, 20)
+                .frame(height: 38)
+                .background(Palette.primaryButtonFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        }
+    }
+}
+
+#Preview {
+    SourcesView().environment(AppModel())
+}

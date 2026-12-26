@@ -1,0 +1,10 @@
+// API key slots for Trakt, TheTVDB and OpenSubtitles. They're empty here; put the real
+// values in Config/Secrets.xcconfig (gitignored, see Secrets.example.xcconfig). Keys
+// entered in the app under Settings › API Keys win over these.
+TRAKT_CLIENT_ID =
+TRAKT_CLIENT_SECRET =
+TVDB_API_KEY =
+TVDB_PIN =
+OPENSUBTITLES_API_KEY =
+
+#include? "Secrets.xcconfig"

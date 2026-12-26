@@ -1,0 +1,115 @@
+name: Server
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: server
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache: false # stdlib only, nothing to cache
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            for f in $unformatted; do echo "::error file=server/$f::not gofmt-formatted"; done
+            exit 1
+          fi
+      - name: go vet
+        run: go vet ./...
+      - name: go test
+        run: go test -race -count=1 ./...
+      - name: Build release binaries
+        env:
+          # The official push relay, baked in as the default (repository variable; empty = none).
+          PUSH_RELAY_URL: ${{ vars.PUSH_RELAY_URL }}
+        run: |
+          for target in linux/amd64 linux/arm64 darwin/arm64 windows/amd64; do
+            os=${target%/*}; arch=${target#*/}; ext=""; [ "$os" = windows ] && ext=.exe
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w -X github.com/Zedtel-Software/transfuse/server/internal/push.OfficialRelay=$PUSH_RELAY_URL" -o dist/transfuse-server-$os-$arch$ext ./cmd/transfuse-server
+          done
+          ls -la dist
+      - uses: actions/upload-artifact@v6
+        with:
+          name: transfuse-server-binaries
+          path: server/dist/
+          retention-days: 14
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build image
+        run: docker build -t transfuse-server .
+      - name: Comskip is built and writes an EDL
+        run: |
+          docker run --rm --entrypoint sh transfuse-server -c '
+            set -e
+            cd /tmp
+            # 20s clip: programme, 4s black + silence, programme.
+            ffmpeg -hide_banner -loglevel error \
+              -f lavfi -i "testsrc=size=640x360:rate=30:duration=8" \
+              -f lavfi -i "color=black:size=640x360:rate=30:duration=4" \
+              -f lavfi -i "testsrc2=size=640x360:rate=30:duration=8" \
+              -f lavfi -i "sine=frequency=440:duration=20" \
+              -filter_complex "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]" -map "[v]" -map 3:a \
+              -c:v libx264 -preset ultrafast -c:a aac -f mpegts clip.ts
+            printf "[Main Settings]\noutput_edl=1\n" > comskip.ini
+            comskip --ini=comskip.ini --output=/tmp clip.ts || echo "comskip exit $? (1 = no commercials found)"
+            test -f clip.edl && echo "EDL written:" && cat clip.edl
+          '
+      - name: Server starts and is healthy
+        run: |
+          docker run -d --name tf -p 8000:8000 -e PASSWORD=ci-secret transfuse-server
+          for i in $(seq 1 30); do
+            state=$(docker inspect -f '{{.State.Health.Status}}' tf)
+            [ "$state" = healthy ] && break
+            sleep 2
+          done
+          docker logs tf
+          [ "$state" = healthy ] || { echo "::error::container is $state"; exit 1; }
+          curl -fsS localhost:8000/api/v1/status
+          token=$(curl -fsS -H 'Content-Type: application/json' -d '{"password":"ci-secret","client":"ci"}' localhost:8000/api/v1/login | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])')
+          curl -fsS -H "Authorization: Bearer $token" localhost:8000/api/v1/storage
+          curl -fsS localhost:8000/ | grep -q "Transfuse Server"
+          docker exec tf comskip --help >/dev/null 2>&1 || docker exec tf sh -c 'command -v comskip'
+      - name: Stop
+        if: always()
+        run: docker rm -f tf || true
+
+  release:
+    if: github.event_name == 'push'
+    needs: [test, docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: transfuse-server-binaries
+          path: dist
+      - name: Release the tested binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          id=$(printf '%s' "$SUBJECT" | sed -nE '1s/^Snapshot ([0-9a-f]{12})$/\1/p')
+          [ -n "$id" ] || { echo "not a snapshot commit, nothing to release"; exit 0; }
+          (cd dist && sha256sum transfuse-server-* > SHA256SUMS)
+          gh release create "build-$id" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Build $id" --notes "Tested build of snapshot $id."

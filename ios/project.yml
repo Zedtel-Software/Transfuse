@@ -1,0 +1,100 @@
+name: Transfuse
+options:
+  bundleIdPrefix: ca.zedtel
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Transfuse:
+    type: application
+    platform: iOS
+    # API key slots (Config/Keys.xcconfig includes the gitignored Secrets.xcconfig).
+    configFiles:
+      Debug: Config/Keys.xcconfig
+      Release: Config/Keys.xcconfig
+    scheme:
+      testTargets:
+        - TransfuseTests
+    sources:
+      - path: Transfuse
+        excludes:
+          - "Resources/Fonts/*.txt"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ca.zedtel.transfuse
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: YES
+        ENABLE_PREVIEWS: YES
+    entitlements:
+      path: Transfuse/Transfuse.entitlements
+      properties:
+        # Push notifications from Transfuse Server. Xcode switches this to "production" when
+        # exporting for TestFlight and the App Store.
+        aps-environment: development
+    info:
+      path: Transfuse/Info.plist
+      properties:
+        CFBundleDisplayName: Transfuse
+        UILaunchScreen: {}
+        UIAppFonts:
+          - Montserrat-Regular.ttf
+          - Montserrat-Medium.ttf
+          - Montserrat-SemiBold.ttf
+          - Montserrat-Bold.ttf
+          - Montserrat-ExtraBold.ttf
+        UIBackgroundModes:
+          - audio
+        NSLocalNetworkUsageDescription: Transfuse connects to your Transfuse Server and other media servers on your network.
+        # Bonjour types the app browses for (Transfuse Server advertises _transfuse._tcp).
+        NSBonjourServices:
+          - _transfuse._tcp
+        NSPhotoLibraryAddUsageDescription: Transfuse saves exported recordings to your Photos library.
+        # Key slots, filled from Config/Keys.xcconfig (empty until Secrets.xcconfig sets them).
+        TraktClientID: $(TRAKT_CLIENT_ID)
+        TraktClientSecret: $(TRAKT_CLIENT_SECRET)
+        TVDBAPIKey: $(TVDB_API_KEY)
+        TVDBSubscriberPIN: $(TVDB_PIN)
+        OpenSubtitlesAPIKey: $(OPENSUBTITLES_API_KEY)
+        # Transfuse Server runs on the LAN over plain HTTP. ATS: .local / unqualified hosts via
+        # NSAllowsLocalNetworking; private IPv4 ranges (and Tailscale's 100.64/10) need CIDR
+        # exceptions since iOS 17 (Apple DTS, developer.apple.com/forums/thread/747421).
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            "10.0.0.0/8":
+              NSExceptionAllowsInsecureHTTPLoads: true
+            "172.16.0.0/12":
+              NSExceptionAllowsInsecureHTTPLoads: true
+            "192.168.0.0/16":
+              NSExceptionAllowsInsecureHTTPLoads: true
+            "100.64.0.0/10":
+              NSExceptionAllowsInsecureHTTPLoads: true
+            "127.0.0.0/8":
+              NSExceptionAllowsInsecureHTTPLoads: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+  TransfuseTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: TransfuseTests
+    dependencies:
+      - target: Transfuse
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ca.zedtel.transfuse.tests
+        GENERATE_INFOPLIST_FILE: YES

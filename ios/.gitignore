@@ -1,0 +1,7 @@
+*.xcodeproj
+xcuserdata/
+DerivedData/
+build/
+Transfuse/Info.plist
+Transfuse/Transfuse.entitlements
+Config/Secrets.xcconfig

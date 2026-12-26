@@ -1,0 +1,593 @@
+import Foundation
+import Observation
+
+/// The app's link to a Jellyfin server: address and user (UserDefaults), the access token
+/// (Keychain), and what the Library and Home screens show. Foundation-only, so ios/Checks tests
+/// it on Linux against a real Jellyfin.
+@MainActor
+@Observable
+final class JellyfinConnection {
+    enum State: Equatable {
+        case notConfigured
+        case connecting
+        case connected
+        /// The token was revoked or expired: sign in again.
+        case signedOut
+        case offline(String)
+    }
+
+    private(set) var state: State = .notConfigured
+    private(set) var baseURL: URL?
+    private(set) var userName: String?
+    private(set) var serverName: String?
+    private(set) var version: String?
+
+    private(set) var libraries: [JellyfinItem] = []
+    private(set) var continueWatching: [JellyfinItem] = []
+    private(set) var nextUp: [JellyfinItem] = []
+    private(set) var latestMovies: [JellyfinItem] = []
+    private(set) var latestEpisodes: [JellyfinItem] = []
+    private(set) var movies: [JellyfinItem] = []
+    private(set) var shows: [JellyfinItem] = []
+    private(set) var albums: [JellyfinItem] = []
+    /// My List: favourite movies and shows.
+    private(set) var favorites: [JellyfinItem] = []
+    private(set) var movieCount = 0
+    // Music (refreshMusic): album artists, audio playlists, liked songs, followed artists and
+    // albums, and what was played lately.
+    private(set) var artists: [JellyfinItem] = []
+    private(set) var playlists: [JellyfinItem] = []
+    private(set) var favoriteTracks: [JellyfinItem] = []
+    private(set) var favoriteMusic: [JellyfinItem] = []
+    private(set) var recentTracks: [JellyfinItem] = []
+    private(set) var showCount = 0
+
+    /// Streaming limits on Wi-Fi / Ethernet and on cellular or Low Data Mode.
+    var wifiQuality: JellyfinQuality = .original {
+        didSet { defaults.set(wifiQuality.rawValue, forKey: Key.wifiQuality) }
+    }
+    var cellularQuality: JellyfinQuality = .mbps4 {
+        didSet { defaults.set(cellularQuality.rawValue, forKey: Key.cellularQuality) }
+    }
+    /// Set by the app from the network path (cellular, personal hotspot, Low Data Mode).
+    var onExpensiveNetwork = false
+    var quality: JellyfinQuality { onExpensiveNetwork ? cellularQuality : wifiQuality }
+
+    private var token: String?
+    private var userID: String?
+    private let defaults: UserDefaults
+    private enum Key {
+        static let url = "JellyfinURL", user = "JellyfinUser", userID = "JellyfinUserID", device = "JellyfinDeviceID"
+        static let wifiQuality = "JellyfinWiFiQuality", cellularQuality = "JellyfinCellularQuality"
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        wifiQuality = defaults.string(forKey: Key.wifiQuality).flatMap(JellyfinQuality.init) ?? .original
+        cellularQuality = defaults.string(forKey: Key.cellularQuality).flatMap(JellyfinQuality.init) ?? .mbps4
+        if let saved = defaults.string(forKey: Key.url), let url = URL(string: saved) {
+            baseURL = url
+            userName = defaults.string(forKey: Key.user)
+            userID = defaults.string(forKey: Key.userID)
+            token = Keychain.read(account: Self.account(url))
+            state = token == nil ? .signedOut : .connecting
+        }
+    }
+
+    private static func account(_ url: URL) -> String { "jellyfin:" + url.absoluteString }
+
+    /// One id per install; Jellyfin keeps one access token per device id.
+    private var deviceID: String {
+        if let id = defaults.string(forKey: Key.device) { return id }
+        let id = UUID().uuidString
+        defaults.set(id, forKey: Key.device)
+        return id
+    }
+
+    var api: JellyfinAPI? {
+        baseURL.map {
+            var api = JellyfinAPI(baseURL: $0, token: token, userID: userID, deviceID: deviceID, deviceName: DeviceInfo.name)
+            api.maxStreamingBitrate = quality.bitrate
+            return api
+        }
+    }
+
+    var isConnected: Bool { state == .connected }
+
+    // MARK: Connecting
+
+    /// Signs in to the Jellyfin at `address` ("media.local", "https://jellyfin.example.com").
+    func connect(to address: String, username: String, password: String) async throws {
+        guard let url = JellyfinAPI.normalise(address) else {
+            throw ServerError(status: 0, message: "Enter the Jellyfin address, like media.local or 192.168.1.20:8096.")
+        }
+        guard !username.trimmingCharacters(in: .whitespaces).isEmpty else {
+            throw ServerError(status: 0, message: "Enter your Jellyfin username.")
+        }
+        let previous = state
+        state = .connecting
+        var api = JellyfinAPI(baseURL: url, token: nil, userID: nil, deviceID: deviceID, deviceName: DeviceInfo.name)
+        do {
+            let info = try await api.publicInfo()
+            let auth = try await api.authenticate(username: username, password: password)
+            api.token = auth.accessToken
+            signedIn(url: url, auth: auth, info: info)
+            await refresh()
+        } catch {
+            state = baseURL == nil ? .notConfigured : previous
+            throw error
+        }
+    }
+
+    // MARK: Quick Connect
+
+    /// The pending Quick Connect request (address, secret) while the user approves the code.
+    @ObservationIgnored private var quickConnect: (url: URL, secret: String)?
+
+    /// Starts Quick Connect with the Jellyfin at `address`; returns the code to approve in another
+    /// signed-in Jellyfin app (Settings › Quick Connect) or in the web dashboard.
+    func beginQuickConnect(at address: String) async throws -> String {
+        guard let url = JellyfinAPI.normalise(address) else {
+            throw ServerError(status: 0, message: "Enter the Jellyfin address, like media.local or 192.168.1.20:8096.")
+        }
+        let api = JellyfinAPI(baseURL: url, token: nil, userID: nil, deviceID: deviceID, deviceName: DeviceInfo.name)
+        guard try await api.quickConnectEnabled() else {
+            throw ServerError(status: 403, message: "Quick Connect is turned off on this server (Dashboard › General).")
+        }
+        let request = try await api.initiateQuickConnect()
+        quickConnect = (url, request.secret)
+        return request.code
+    }
+
+    /// Waits for the code to be approved (polling every `interval`), then signs in.
+    func finishQuickConnect(interval: Duration = .seconds(2), timeout: Duration = .seconds(300)) async throws {
+        guard let pending = quickConnect else { throw ServerError(status: 0, message: "Start Quick Connect first.") }
+        var api = JellyfinAPI(baseURL: pending.url, token: nil, userID: nil, deviceID: deviceID, deviceName: DeviceInfo.name)
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while try await !api.quickConnectState(secret: pending.secret).authenticated {
+            guard clock.now < deadline else { throw ServerError(status: 408, message: "The Quick Connect code expired. Try again.") }
+            try await Task.sleep(for: interval)
+        }
+        let auth = try await api.authenticate(quickConnectSecret: pending.secret)
+        api.token = auth.accessToken
+        quickConnect = nil
+        let info = try await api.publicInfo()
+        signedIn(url: pending.url, auth: auth, info: info)
+        await refresh()
+    }
+
+    /// Approves another device's Quick Connect code (e.g. a TV) for the signed-in user.
+    func approveQuickConnect(code: String) async throws {
+        guard let api else { throw ServerError(status: 0, message: "Sign in to Jellyfin first.") }
+        try await api.authorizeQuickConnect(code: code.trimmingCharacters(in: .whitespaces))
+    }
+
+    private func signedIn(url: URL, auth: JellyfinAuthentication, info: JellyfinPublicInfo) {
+        if let old = baseURL, old != url { Keychain.delete(account: Self.account(old)) }
+        baseURL = url
+        token = auth.accessToken
+        userID = auth.user.id
+        userName = auth.user.name
+        serverName = info.serverName
+        version = info.version
+        defaults.set(url.absoluteString, forKey: Key.url)
+        defaults.set(auth.user.name, forKey: Key.user)
+        defaults.set(auth.user.id, forKey: Key.userID)
+        Keychain.save(auth.accessToken, account: Self.account(url))
+    }
+
+    // MARK: My List & watched
+
+    func isFavorite(_ item: JellyfinItem) -> Bool {
+        if removedFavorites.contains(item.id) { return false }
+        return (favorites + favoriteTracks + favoriteMusic).contains { $0.id == item.id } || (item.userData?.isFavorite ?? false)
+    }
+
+    /// Favourites removed this session (item copies elsewhere still say isFavorite).
+    private var removedFavorites: Set<String> = []
+
+    func toggleFavorite(_ item: JellyfinItem) async throws {
+        guard let api else { return }
+        let favorite = !isFavorite(item)
+        try await api.setFavorite(item.id, favorite)
+        if favorite {
+            removedFavorites.remove(item.id)
+            var copy = item
+            copy.userData = copy.userData ?? JellyfinItem.UserData()
+            copy.userData?.isFavorite = true
+            // Liked songs and followed artists stay out of the film My List.
+            switch item.type {
+            case "Movie", "Series": favorites.append(copy)
+            case "Audio": favoriteTracks.append(copy)
+            default: favoriteMusic.append(copy)
+            }
+        } else {
+            removedFavorites.insert(item.id)
+            favorites.removeAll { $0.id == item.id }
+            favoriteTracks.removeAll { $0.id == item.id }
+            favoriteMusic.removeAll { $0.id == item.id }
+        }
+    }
+
+    func setPlayed(_ item: JellyfinItem, _ played: Bool) async throws {
+        guard let api else { return }
+        try await api.setPlayed(item.id, played)
+        continueWatching = (try? await api.resume(limit: 16)) ?? continueWatching
+        nextUp = (try? await api.nextUp(limit: 16)) ?? nextUp
+    }
+
+    func disconnect() async {
+        if let api, token != nil { try? await api.logout() }
+        if let baseURL { Keychain.delete(account: Self.account(baseURL)) }
+        for key in [Key.url, Key.user, Key.userID] { defaults.removeObject(forKey: key) }
+        baseURL = nil
+        token = nil
+        userID = nil
+        userName = nil
+        serverName = nil
+        version = nil
+        libraries = []
+        continueWatching = []
+        nextUp = []
+        latestMovies = []
+        latestEpisodes = []
+        movies = []
+        shows = []
+        albums = []
+        favorites = []
+        artists = []
+        playlists = []
+        favoriteTracks = []
+        favoriteMusic = []
+        recentTracks = []
+        movieCount = 0
+        showCount = 0
+        state = .notConfigured
+    }
+
+    /// Reloads what Home and Library show.
+    func refresh() async {
+        guard let api, token != nil else { return }
+        // Every request runs to completion (results, not throws): leaving an `async let` scope early
+        // cancels the others, and cancelling a URLSession task deadlocks on Linux Foundation.
+        async let info = Self.result { try await api.publicInfo() }
+        async let views = Self.result { try await api.views() }
+        async let resume = Self.result { try await api.resume(limit: 16) }
+        async let upNext = Self.result { try await api.nextUp(limit: 16) }
+        async let latest = Self.result { try await api.latest(limit: 24) }
+        async let movies = Self.result { try await api.items(JellyfinQuery(includeItemTypes: ["Movie"], sortBy: ["SortName"], limit: 120)) }
+        async let shows = Self.result { try await api.items(JellyfinQuery(includeItemTypes: ["Series"], sortBy: ["SortName"], limit: 120)) }
+        async let favorites = Self.result {
+            try await api.items(JellyfinQuery(includeItemTypes: ["Movie", "Series"], sortBy: ["SortName"], limit: 60, isFavorite: true))
+        }
+        async let albums = Self.result {
+            try await api.items(JellyfinQuery(includeItemTypes: ["MusicAlbum"], sortBy: ["DateCreated"], sortOrder: "Descending", limit: 60))
+        }
+        let (server, libraries, resumeItems, nextItems, recent, moviePage, showPage, favoritePage, albumPage) =
+            await (info, views, resume, upNext, latest, movies, shows, favorites, albums)
+
+        do {
+            let s = try server.get()
+            serverName = s.serverName
+            version = s.version
+            self.libraries = try libraries.get()
+            continueWatching = try resumeItems.get()
+            nextUp = try nextItems.get()
+            let latestItems = try recent.get()
+            latestMovies = latestItems.filter { $0.type == "Movie" }
+            latestEpisodes = latestItems.filter { $0.type == "Episode" || $0.type == "Series" }
+            let moviesResult = try moviePage.get()
+            self.movies = moviesResult.items
+            movieCount = moviesResult.totalRecordCount ?? moviesResult.items.count
+            let showsResult = try showPage.get()
+            self.shows = showsResult.items
+            showCount = showsResult.totalRecordCount ?? showsResult.items.count
+            self.albums = try albumPage.get().items
+            self.favorites = (try? favoritePage.get().items) ?? []
+            state = .connected
+        } catch let error as ServerError where error.status == 401 {
+            token = nil
+            if let baseURL { Keychain.delete(account: Self.account(baseURL)) }
+            state = .signedOut
+        } catch {
+            state = .offline(error.localizedDescription)
+        }
+    }
+
+    private nonisolated static func result<T: Sendable>(_ operation: @Sendable () async throws -> T) async -> Result<T, Error> {
+        do { return .success(try await operation()) } catch { return .failure(error) }
+    }
+
+    // MARK: Browsing
+
+    /// A series' episodes in order (season, episode).
+    func episodes(of series: JellyfinItem) async throws -> [JellyfinItem] {
+        guard let api else { return [] }
+        return try await api.items(JellyfinQuery(parentID: series.id, includeItemTypes: ["Episode"],
+                                                 sortBy: ["ParentIndexNumber", "IndexNumber", "SortName"])).items
+    }
+
+    func tracks(of album: JellyfinItem) async throws -> [JellyfinItem] {
+        guard let api else { return [] }
+        return try await api.items(JellyfinQuery(parentID: album.id, includeItemTypes: ["Audio"],
+                                                 sortBy: ["ParentIndexNumber", "IndexNumber", "SortName"])).items
+    }
+
+    func search(_ term: String) async throws -> [JellyfinItem] {
+        guard let api, !term.isEmpty else { return [] }
+        return try await api.items(JellyfinQuery(includeItemTypes: ["Movie", "Series", "Episode", "MusicAlbum", "Audio"],
+                                                 limit: 40, searchTerm: term)).items
+    }
+
+    // MARK: Display helpers
+
+    func details(_ item: JellyfinItem) async throws -> JellyfinItem {
+        guard let api else { return item }
+        return try await api.details(itemID: item.id)
+    }
+
+    func similar(to item: JellyfinItem) async throws -> [JellyfinItem] {
+        guard let api else { return [] }
+        return try await api.similar(itemID: item.id)
+    }
+
+    /// One page of a browse grid.
+    func browse(_ query: JellyfinQuery) async throws -> JellyfinItems {
+        guard let api else { return JellyfinItems(items: [], totalRecordCount: 0) }
+        return try await api.items(query)
+    }
+
+    func genres(of type: String) async throws -> [String] {
+        guard let api else { return [] }
+        return try await api.genres(includeItemTypes: [type])
+    }
+
+    func personImageURL(_ person: JellyfinPerson) -> URL? { api?.personImageURL(person) }
+    func posterURL(_ item: JellyfinItem) -> URL? { api?.posterURL(item) }
+
+    // MARK: Music
+
+    /// Loads the Audio tab's Jellyfin shelves. Sequential on purpose (see `refresh`).
+    func refreshMusic() async {
+        guard let api, token != nil else { return }
+        if let page = try? await api.albumArtists() { artists = page }
+        if let page = try? await api.items(JellyfinQuery(includeItemTypes: ["Playlist"], sortBy: ["SortName"])) {
+            playlists = page.items.filter { $0.mediaType == "Audio" }
+        }
+        if let page = try? await api.items(JellyfinQuery(includeItemTypes: ["Audio"], sortBy: ["SortName"], limit: 500, isFavorite: true)) {
+            favoriteTracks = page.items
+        }
+        if let page = try? await api.items(JellyfinQuery(includeItemTypes: ["MusicArtist", "MusicAlbum"], sortBy: ["SortName"], isFavorite: true)) {
+            favoriteMusic = page.items
+        }
+        if let page = try? await api.items(JellyfinQuery(includeItemTypes: ["Audio"], sortBy: ["DatePlayed"], sortOrder: "Descending",
+                                                         limit: 30, isPlayed: true)) {
+            recentTracks = page.items
+        }
+    }
+
+    /// An artist's albums, newest first.
+    func albums(by artist: JellyfinItem) async throws -> [JellyfinItem] {
+        guard let api else { return [] }
+        return try await api.items(JellyfinQuery(includeItemTypes: ["MusicAlbum"], sortBy: ["ProductionYear", "SortName"],
+                                                 sortOrder: "Descending", albumArtistIDs: [artist.id])).items
+    }
+
+    /// The artist's most played songs (alphabetical when nothing has been played yet).
+    func topSongs(by artist: JellyfinItem, limit: Int = 10) async throws -> [JellyfinItem] {
+        guard let api else { return [] }
+        return try await api.items(JellyfinQuery(includeItemTypes: ["Audio"], sortBy: ["PlayCount", "SortName"], sortOrder: "Descending",
+                                                 limit: limit, artistIDs: [artist.id])).items
+    }
+
+    /// Every song, shuffled by the server.
+    func shuffledSongs(limit: Int = 150) async throws -> [JellyfinItem] {
+        guard let api else { return [] }
+        return try await api.items(JellyfinQuery(includeItemTypes: ["Audio"], sortBy: ["Random"], limit: limit)).items
+    }
+
+    func instantMix(from item: JellyfinItem) async throws -> [JellyfinItem] {
+        guard let api else { return [] }
+        return try await api.instantMix(from: item.id)
+    }
+
+    func lyrics(forTrackID id: String) async throws -> JellyfinLyrics? {
+        guard let api else { return nil }
+        return try await api.lyrics(itemID: id)
+    }
+
+    func artist(withID id: String) async throws -> JellyfinItem? {
+        if let known = artists.first(where: { $0.id == id }) { return known }
+        guard let api else { return nil }
+        return try await api.item(id)
+    }
+
+    func playlistItems(_ playlist: JellyfinItem) async throws -> [JellyfinItem] {
+        guard let api else { return [] }
+        return try await api.playlistItems(playlist.id)
+    }
+
+    @discardableResult
+    func createPlaylist(named name: String, with items: [JellyfinItem] = []) async throws -> String? {
+        guard let api else { return nil }
+        let id = try await api.createPlaylist(name: name, itemIDs: items.map(\.id))
+        await refreshPlaylists()
+        return id
+    }
+
+    /// Adds songs the playlist doesn't have yet. Jellyfin gives repeated songs one shared entry
+    /// id, so duplicates couldn't be removed one at a time.
+    @discardableResult
+    func add(_ items: [JellyfinItem], to playlist: JellyfinItem) async throws -> Int {
+        guard let api else { return 0 }
+        let present = Set(try await api.playlistItems(playlist.id).map(\.id))
+        var seen = present
+        let new = items.filter { seen.insert($0.id).inserted }
+        guard !new.isEmpty else { return 0 }
+        try await api.addToPlaylist(playlist.id, itemIDs: new.map(\.id))
+        await refreshPlaylists()
+        return new.count
+    }
+
+    /// Removes entries (items from `playlistItems`, which carry their entry id).
+    func remove(_ entries: [JellyfinItem], from playlist: JellyfinItem) async throws {
+        guard let api else { return }
+        try await api.removeFromPlaylist(playlist.id, entryIDs: entries.compactMap(\.playlistItemId))
+        await refreshPlaylists()
+    }
+
+    func delete(playlist: JellyfinItem) async throws {
+        guard let api else { return }
+        try await api.deleteItem(playlist.id)
+        playlists.removeAll { $0.id == playlist.id }
+    }
+
+    private func refreshPlaylists() async {
+        guard let api else { return }
+        if let page = try? await api.items(JellyfinQuery(includeItemTypes: ["Playlist"], sortBy: ["SortName"])) {
+            playlists = page.items.filter { $0.mediaType == "Audio" }
+        }
+    }
+    func backdropURL(_ item: JellyfinItem) -> URL? { api?.backdropURL(item) }
+
+    /// "2025 · 1h 58m" / "S2 E5 · 30m".
+    static func meta(_ item: JellyfinItem) -> String {
+        let length: String? = item.runtime > 0 ? Self.duration(item.runtime) : nil
+        if let episode = item.episodeLabel { return [episode, length].compactMap { $0 }.joined(separator: " · ") }
+        return [item.productionYear.map(String.init), length].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// "1h 58m", "44m", "40s".
+    static func duration(_ seconds: TimeInterval) -> String {
+        let total = Int(seconds.rounded())
+        if total < 60 { return "\(total)s" }
+        let h = total / 3600, m = (total % 3600) / 60
+        return h > 0 ? "\(h)h \(String(format: "%02d", m))m" : "\(m)m"
+    }
+
+    /// "6:12", "1:02:03": a position on the timeline.
+    static func clock(_ seconds: TimeInterval) -> String {
+        let total = max(Int(seconds), 0)
+        let h = total / 3600, m = (total % 3600) / 60, s = total % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+
+    /// The design's poster card model.
+    func movie(_ item: JellyfinItem) -> Movie {
+        Movie(title: item.name, year: item.productionYear ?? 0, runtime: item.runtime > 0 ? Self.duration(item.runtime) : "",
+              formats: [], synopsis: item.overview ?? "", artwork: posterURL(item), backdrop: backdropURL(item), jellyfinID: item.id)
+    }
+
+    /// The design's Continue Watching card model.
+    func continueItem(_ item: JellyfinItem) -> ContinueItem {
+        let title = item.seriesName ?? item.name
+        let subtitle: String
+        if item.type == "Episode" {
+            subtitle = [item.episodeLabel, item.name].compactMap { $0 }.joined(separator: " · ")
+        } else if item.runtime > 0 {
+            subtitle = "\(Self.duration(max(item.runtime - item.resumePosition, 0))) left"
+        } else {
+            subtitle = Self.meta(item)
+        }
+        return ContinueItem(title: title, subtitle: subtitle, progress: item.progress, artwork: api?.backdropURL(item, maxWidth: 700), jellyfinID: item.id)
+    }
+
+    /// The design's album card model.
+    func album(_ item: JellyfinItem) -> Album {
+        Album(title: item.name, artist: item.albumArtist ?? item.artists?.first ?? "", hue: Self.hue(item.name),
+              artwork: posterURL(item), jellyfinID: item.id)
+    }
+
+    /// The audio player's track model.
+    func track(_ item: JellyfinItem) -> Track {
+        Track(title: item.name, artist: item.albumArtist ?? item.artists?.first ?? "", album: item.album ?? "",
+              duration: item.runtime, artwork: posterURL(item), jellyfinID: item.id)
+    }
+
+    /// A stable artwork tint for items without images.
+    static func hue(_ name: String) -> Double {
+        var hash: UInt32 = 5381
+        for scalar in name.unicodeScalars { hash = (hash &* 33) &+ scalar.value }
+        return Double(hash % 360)
+    }
+
+    func item(withID id: String) -> JellyfinItem? {
+        (continueWatching + nextUp + latestMovies + latestEpisodes + movies + shows + albums).first { $0.id == id }
+    }
+
+    // MARK: Playback
+
+    /// Resolves a stream and resumes where the user left off (unless `fromStart`).
+    func playable(_ item: JellyfinItem, fromStart: Bool = false) async throws -> PlayableVideo {
+        guard let api else { throw ServerError(status: 0, message: "Not signed in to Jellyfin.") }
+        let stream = try await api.stream(for: item)
+        // Segments and the next episode are optional extras: failures don't block playback.
+        let runtime = max(item.runtime, 1)
+        let skips = ((try? await api.mediaSegments(itemID: item.id)) ?? []).compactMap { Self.skip($0, runtime: runtime) }
+        let upNext = item.type == "Episode" ? (try? await api.nextEpisode(after: item)) ?? nil : nil
+        let details = try? await api.playbackDetails(itemID: item.id)
+        let trickplay = details.flatMap { api.trickplay($0, mediaSourceID: stream.mediaSourceID) }
+        let chapters = (details?.chapters ?? []).enumerated().map { index, chapter in
+            Chapter(title: chapter.name ?? "Chapter \(index + 1)", time: Self.clock(chapter.start),
+                    fraction: min(chapter.start / runtime, 1),
+                    artwork: api.chapterImageURL(itemID: item.id, index: index, tag: chapter.imageTag))
+        }
+        let subtitle: String
+        if item.type == "Episode" {
+            subtitle = [item.seriesName, item.episodeLabel].compactMap { $0 }.joined(separator: " · ")
+        } else {
+            subtitle = Self.meta(item)
+        }
+        let resume = fromStart || item.isPlayed ? 0 : item.resumePosition
+        return PlayableVideo(title: item.name, subtitle: subtitle, duration: runtime, position: resume,
+                             chapterMarks: chapters.map(\.fraction).filter { $0 > 0 }, chapters: chapters, trickplay: trickplay,
+                             upNext: upNext.map { [$0.episodeLabel, $0.name].compactMap { $0 }.joined(separator: " · ") },
+                             upNextID: upNext?.id, upNextArtwork: upNext.flatMap { api.posterURL($0) },
+                             segments: skips, url: stream.url, jellyfin: stream, identity: item.identity)
+    }
+
+    /// Jellyfin segment types onto the design's Smart Skip kinds (fractions of the runtime).
+    static func skip(_ segment: JellyfinSegment, runtime: TimeInterval) -> SkipSegment? {
+        let kind: SkipSegment.Kind
+        switch segment.type {
+        case "Intro", "Recap": kind = .intro
+        case "Outro", "Preview": kind = .outro
+        case "Commercial": kind = .commercial
+        default: return nil
+        }
+        guard segment.end > segment.start else { return nil }
+        return SkipSegment(kind: kind, start: min(segment.start / runtime, 1), end: min(segment.end / runtime, 1))
+    }
+
+    /// The next episode, ready to play (Up Next).
+    func playableNext(_ id: String) async throws -> PlayableVideo {
+        guard let api else { throw ServerError(status: 0, message: "Not signed in to Jellyfin.") }
+        return try await playable(api.item(id), fromStart: true)
+    }
+
+    /// Switches tracks by asking Jellyfin for a new stream. The old play session is stopped
+    /// so the server ends its conversion; the caller starts reporting the new one.
+    func restream(_ stream: JellyfinStream, audioIndex: Int?, subtitleIndex: Int?, position: TimeInterval) async throws -> JellyfinStream {
+        guard let api else { throw ServerError(status: 0, message: "Not signed in to Jellyfin.") }
+        let next = try await api.stream(stream, audioIndex: audioIndex, subtitleIndex: subtitleIndex)
+        try? await api.reportStopped(stream, position: position)
+        return next
+    }
+
+    func reportStart(_ stream: JellyfinStream, position: TimeInterval) async {
+        try? await api?.reportStart(stream, position: position)
+    }
+
+    func reportProgress(_ stream: JellyfinStream, position: TimeInterval, paused: Bool) async {
+        try? await api?.reportProgress(stream, position: position, paused: paused)
+    }
+
+    /// Saves the resume point, then refreshes Continue Watching.
+    func reportStopped(_ stream: JellyfinStream, position: TimeInterval) async {
+        try? await api?.reportStopped(stream, position: position)
+        guard let api else { return }
+        continueWatching = (try? await api.resume(limit: 16)) ?? continueWatching
+        nextUp = (try? await api.nextUp(limit: 16)) ?? nextUp
+    }
+}

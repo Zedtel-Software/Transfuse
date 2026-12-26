@@ -1,0 +1,6 @@
+recordings/
+data/
+*.md
+Dockerfile
+docker-compose.yml
+.git

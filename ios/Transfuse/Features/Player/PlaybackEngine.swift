@@ -1,0 +1,206 @@
+import AVFoundation
+import Observation
+import SwiftUI
+import UIKit
+
+/// AVPlayer behind `PlayerView` for real streams (Transfuse Server HLS). The player's own
+/// controls stay in SwiftUI; this reports time and buffering, and takes play/pause/seek.
+@MainActor
+@Observable
+final class PlaybackEngine {
+    let player: AVPlayer
+    private(set) var currentTime: TimeInterval = 0
+    /// Known length: the item's duration once the playlist has ENDLIST, or how far a
+    /// still-recording (EVENT) playlist reaches.
+    private(set) var duration: TimeInterval = 0
+    private(set) var isBuffering = true
+    private(set) var failure: String?
+
+    /// The stream's own audio and subtitle tracks (HLS renditions or tracks in the file).
+    struct MediaOption: Identifiable, Hashable {
+        var id: Int
+        var name: String
+        var detail: String?
+        /// The option's own name and language tag, for matching.
+        var title: String
+        var language: String?
+    }
+    private(set) var audioOptions: [MediaOption] = []
+    private(set) var subtitleOptions: [MediaOption] = []
+    private(set) var selectedAudio: Int?
+    /// nil = subtitles off.
+    private(set) var selectedSubtitle: Int?
+    /// A subtitle rendition the app knows from elsewhere (Jellyfin's track list).
+    struct SubtitleTarget {
+        var title: String
+        var language: String?
+        /// Position among the stream's renditions, used when `count` matches what loaded.
+        var ordinal: Int
+        var count: Int
+    }
+    enum SubtitleWish { case off, track(SubtitleTarget) }
+    /// Subtitles to choose once the tracks load (nil leaves AVPlayer's automatic choice).
+    @ObservationIgnored var subtitleOnLoad: SubtitleWish?
+    @ObservationIgnored private var audioGroup: AVMediaSelectionGroup?
+    @ObservationIgnored private var subtitleGroup: AVMediaSelectionGroup?
+
+    @ObservationIgnored private var seekingToStart = false
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+
+    init(url: URL, start: TimeInterval) {
+        let item = AVPlayerItem(url: url)
+        item.preferredForwardBufferDuration = 30
+        player = AVPlayer(playerItem: item)
+        player.allowsExternalPlayback = true // AirPlay
+        if start > 0 {
+            // Report the start time until the seek lands, so the UI doesn't jump back to 0.
+            currentTime = start
+            seekingToStart = true
+            player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                Task { @MainActor in self?.seekingToStart = false }
+            }
+        }
+
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.update(time) }
+        }
+        observations = [
+            item.observe(\.status) { [weak self] item, _ in
+                let failed = item.status == .failed
+                let ready = item.status == .readyToPlay
+                let message = item.error?.localizedDescription
+                Task { @MainActor in
+                    if failed { self?.failure = message ?? "This video can't be played." }
+                    if ready { await self?.loadMediaOptions() }
+                }
+            },
+            player.observe(\.timeControlStatus) { [weak self] player, _ in
+                let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                Task { @MainActor in self?.isBuffering = waiting }
+            },
+        ]
+    }
+
+    private func update(_ time: CMTime) {
+        if time.isNumeric && !seekingToStart { currentTime = time.seconds }
+        guard let item = player.currentItem else { return }
+        if item.duration.isNumeric && item.duration.seconds > 0 {
+            duration = item.duration.seconds
+        } else if let end = item.seekableTimeRanges.last?.timeRangeValue.end, end.isNumeric {
+            duration = end.seconds
+        }
+    }
+
+    // MARK: Audio & subtitles
+
+    func loadMediaOptions() async {
+        guard let item = player.currentItem else { return }
+        let asset = item.asset
+        if let group = try? await asset.loadMediaSelectionGroup(for: .audible) {
+            audioGroup = group
+            audioOptions = group.options.enumerated().map { MediaOption(id: $0.offset, name: Self.name($0.element), detail: Self.detail($0.element), title: $0.element.displayName, language: $0.element.extendedLanguageTag) }
+            selectedAudio = item.currentMediaSelection.selectedMediaOption(in: group).flatMap { group.options.firstIndex(of: $0) }
+        }
+        if let group = try? await asset.loadMediaSelectionGroup(for: .legible) {
+            subtitleGroup = group
+            subtitleOptions = group.options.enumerated().map { MediaOption(id: $0.offset, name: Self.name($0.element), detail: Self.detail($0.element), title: $0.element.displayName, language: $0.element.extendedLanguageTag) }
+            selectedSubtitle = item.currentMediaSelection.selectedMediaOption(in: group).flatMap { group.options.firstIndex(of: $0) }
+            switch subtitleOnLoad {
+            case .off: selectSubtitle(nil)
+            case .track(let target): _ = selectSubtitle(target)
+            case nil: break
+            }
+        }
+    }
+
+    /// Finds `target` among the loaded options: by name (an HLS rendition's NAME), else by
+    /// position when the count matches, else by language. False when the stream lacks it.
+    func selectSubtitle(_ target: SubtitleTarget) -> Bool {
+        let option = subtitleOptions.first { $0.title == target.title }
+            ?? (subtitleOptions.count == target.count && subtitleOptions.indices.contains(target.ordinal) ? subtitleOptions[target.ordinal] : nil)
+            ?? target.language.flatMap { language in subtitleOptions.first { $0.language == language } }
+        guard let option else { return false }
+        selectSubtitle(option.id)
+        return true
+    }
+
+    func selectAudio(_ id: Int) {
+        guard let group = audioGroup, group.options.indices.contains(id) else { return }
+        player.currentItem?.select(group.options[id], in: group)
+        selectedAudio = id
+    }
+
+    func selectSubtitle(_ id: Int?) {
+        guard let group = subtitleGroup else { return }
+        player.currentItem?.select(id.flatMap { group.options.indices.contains($0) ? group.options[$0] : nil }, in: group)
+        selectedSubtitle = id
+    }
+
+    private static func name(_ option: AVMediaSelectionOption) -> String {
+        if let tag = option.extendedLanguageTag ?? option.locale?.identifier,
+           let language = Locale.current.localizedString(forIdentifier: tag) {
+            return language.prefix(1).uppercased() + language.dropFirst()
+        }
+        return option.displayName
+    }
+
+    private static func detail(_ option: AVMediaSelectionOption) -> String? {
+        var notes: [String] = []
+        if option.hasMediaCharacteristic(.describesMusicAndSoundForAccessibility) { notes.append("SDH") }
+        if option.hasMediaCharacteristic(.containsOnlyForcedSubtitles) { notes.append("Forced") }
+        if option.hasMediaCharacteristic(.describesVideoForAccessibility) { notes.append("Audio description") }
+        let name = option.displayName
+        if !notes.isEmpty { return notes.joined(separator: " · ") }
+        return name == self.name(option) ? nil : name
+    }
+
+    func play(rate: Double = 1) {
+        player.playImmediately(atRate: Float(rate))
+    }
+
+    func pause() { player.pause() }
+
+    func setRate(_ rate: Double) {
+        if player.rate != 0 { player.rate = Float(rate) }
+    }
+
+    func seek(to seconds: TimeInterval) {
+        let target = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
+        currentTime = max(0, seconds)
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.5, preferredTimescale: 600))
+    }
+
+    /// Stops playback and releases observers (call when the player closes).
+    func stop() {
+        player.pause()
+        if let timeObserver { player.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        observations.forEach { $0.invalidate() }
+        observations = []
+        player.replaceCurrentItem(with: nil)
+    }
+}
+
+/// Hosts the AVPlayerLayer.
+struct PlayerLayerView: UIViewRepresentable {
+    var player: AVPlayer
+    var fill = false
+
+    final class LayerView: UIView {
+        override static var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+
+    func makeUIView(context: Context) -> LayerView {
+        let view = LayerView()
+        view.backgroundColor = .black
+        view.playerLayer.player = player
+        return view
+    }
+
+    func updateUIView(_ view: LayerView, context: Context) {
+        view.playerLayer.player = player
+        view.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+    }
+}

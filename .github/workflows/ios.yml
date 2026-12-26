@@ -1,0 +1,132 @@
+name: iOS build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v5
+      - name: Show Xcode
+        run: xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: API key slots from repository secrets (empty when unset)
+        env:
+          TRAKT_CLIENT_ID: ${{ secrets.TRAKT_CLIENT_ID }}
+          TRAKT_CLIENT_SECRET: ${{ secrets.TRAKT_CLIENT_SECRET }}
+          TVDB_API_KEY: ${{ secrets.TVDB_API_KEY }}
+          OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
+        run: |
+          {
+            echo "TRAKT_CLIENT_ID = $TRAKT_CLIENT_ID"
+            echo "TRAKT_CLIENT_SECRET = $TRAKT_CLIENT_SECRET"
+            echo "TVDB_API_KEY = $TVDB_API_KEY"
+            echo "OPENSUBTITLES_API_KEY = $OPENSUBTITLES_API_KEY"
+          } > Config/Secrets.xcconfig
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build for iOS Simulator (iPhone + iPad)
+        id: build
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Transfuse.xcodeproj \
+            -scheme Transfuse \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee build.log | grep -E "error:|warning:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
+      - name: Report compiler diagnostics
+        if: always()
+        run: |
+          # Turn Swift errors and warnings into annotations so they show on the run page and in the API.
+          grep -E "^/.*: (error|warning): " build.log | sort -u | head -50 | while IFS= read -r line; do
+            file="${line%%:*}"; rest="${line#*:}"; lineno="${rest%%:*}"; rest="${rest#*:}"; rest="${rest#*:}"
+            kind="$(echo "$rest" | sed -E 's/^ (error|warning): .*/\1/')"; msg="${rest#*: }"
+            echo "::${kind} file=${file#$GITHUB_WORKSPACE/},line=${lineno}::${msg}"
+          done
+      - name: Screenshot every screen in the Simulator
+        if: success()
+        run: scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/Transfuse.app "$RUNNER_TEMP/shots"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - name: Start a Transfuse Server with recordings
+        run: scripts/server-fixture.sh "$RUNNER_TEMP/server"
+      - name: Start Jellyfin with test media
+        id: jellyfin
+        continue-on-error: true # the headless macOS install is not verified yet
+        run: scripts/jellyfin-fixture.sh "$RUNNER_TEMP/jellyfin"
+      - name: Networking checks (ios/Checks, also runs on Linux)
+        working-directory: ios/Checks
+        run: |
+          if [ "${{ steps.jellyfin.outcome }}" = success ]; then
+            export JELLYFIN_TEST_SERVER=http://127.0.0.1:8096 JELLYFIN_TEST_USER=alex JELLYFIN_TEST_PASSWORD=jelly-secret
+          fi
+          swift test 2>&1 | tee checks.log | grep -E "error:|failed|Executed [0-9]+ tests" || true
+          grep -q "with 0 failures" checks.log && ! grep -q " error:" checks.log
+      - name: Unit and server integration tests
+        run: |
+          set -o pipefail
+          UDID=$(scripts/pick-simulator.sh "iPhone 17 Pro" || scripts/pick-simulator.sh "iPhone")
+          # Ad-hoc signed (not CODE_SIGNING_ALLOWED=NO) so the Keychain works in the simulator.
+          TEST_RUNNER_TRANSFUSE_TEST_SERVER=http://127.0.0.1:8000 \
+          TEST_RUNNER_TRANSFUSE_TEST_PASSWORD=ci-secret \
+          xcodebuild test \
+            -project Transfuse.xcodeproj \
+            -scheme Transfuse \
+            -destination "id=$UDID" \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY=- \
+            | tee test.log | grep -E "Test Case .*(passed|failed|skipped)|error:|TEST (SUCCEEDED|FAILED)|Executed" || true
+          grep -q "TEST SUCCEEDED" test.log
+      - name: Report test failures
+        if: failure()
+        run: |
+          grep -E "error: -\[|: error: |XCTAssert|failed \(" test.log | sort -u | head -40 | while IFS= read -r line; do
+            echo "::error::${line}"
+          done
+          echo "--- server log"; tail -60 "$RUNNER_TEMP/server/server.log" || true
+      - name: Screenshot DVR screens with live server data
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          TF_SCREENS: "dvr server sources conflict providers export-server player-server live home library program-server player-live-server jellyfin series-jellyfin movie-jellyfin audio-jellyfin artist-jellyfin"
+          TF_ARGS: "-TFServer http://127.0.0.1:8000 -TFServerPassword ci-secret -TFJellyfin http://127.0.0.1:8096 -TFJellyfinUser alex -TFJellyfinPassword jelly-secret"
+          TF_TAG: "-live"
+          TF_DEVICES: "iphone ipad"
+          TF_WAIT: "9"
+        run: scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/Transfuse.app "$RUNNER_TEMP/shots"
+      - name: Stop the Transfuse Server
+        if: always()
+        run: |
+          for f in server source http; do kill "$(cat "$RUNNER_TEMP/server/$f.pid" 2>/dev/null)" 2>/dev/null || true; done
+          kill "$(cat "$RUNNER_TEMP/jellyfin/jellyfin.pid" 2>/dev/null)" 2>/dev/null || true
+          cp "$RUNNER_TEMP/server/server.log" server.log 2>/dev/null || true
+      - name: Upload screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/shots
+          retention-days: 14
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: xcodebuild-log
+          path: |
+            ios/build.log
+            ios/test.log
+            ios/server.log

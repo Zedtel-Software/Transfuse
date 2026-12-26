@@ -1,0 +1,940 @@
+import SwiftUI
+
+/// Video player. Portrait iPhone: design 1a "Now Playing". Landscape / iPad: design 2a
+/// "Full-screen Player". Live programmes get Time Warp (5a/6a), series get Smart Skip (8a),
+/// and the Retromodern theme swaps in the 2000s satellite banner for live TV (11a/12a).
+/// Always dark, like the design's cinematic surfaces.
+struct PlayerView: View {
+    var video: PlayableVideo
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(AppModel.self) private var model
+    @State private var position: TimeInterval
+    /// Live only: how much of the programme has aired. Advances in real time.
+    @State private var liveEdge: TimeInterval
+    @State private var isPlaying = true
+    @State private var speed: Double = 1
+    @State private var showsChrome = true
+    @State private var sheet: PlayerSheet?
+    @State private var skipToast: String?
+    /// AVPlayer for real streams (`video.url`); the design's placeholder clock otherwise.
+    @State private var engine: PlaybackEngine?
+    /// Jellyfin: the stream playing now (switching tracks can replace it).
+    @State private var jellyfin: JellyfinStream?
+    @State private var switchingTracks = false
+    /// Subtitles from OpenSubtitles or a file, drawn over the video.
+    @State private var external: ExternalSubtitles?
+
+    enum PlayerSheet: String, Identifiable {
+        case sleep, subtitles, airplay, chapters
+        var id: String { rawValue }
+    }
+
+    init(video: PlayableVideo) {
+        self.video = video
+        _position = State(initialValue: video.position)
+        _liveEdge = State(initialValue: video.position)
+        _jellyfin = State(initialValue: video.jellyfin)
+    }
+
+    private var theme: ThemeSettings { ThemeSettings.shared }
+
+    /// The stream's length once AVPlayer knows it (it grows while still recording).
+    private var duration: TimeInterval {
+        if let known = engine?.duration, known > 0 { return known }
+        return max(video.duration, 1)
+    }
+
+    /// The real video when there is a stream, else the design's placeholder.
+    @ViewBuilder private func surface(fullBleed: Bool) -> some View {
+        if let engine {
+            PlayerLayerView(player: engine.player)
+                .overlay(alignment: .bottom) { ExternalSubtitleOverlay(text: external?.text(at: position)) }
+                .overlay {
+                    if let failure = engine.failure {
+                        Label(failure, systemImage: "exclamationmark.triangle")
+                            .font(.zed(13, .semibold)).foregroundStyle(.white.opacity(0.85))
+                            .padding(16)
+                    } else if engine.isBuffering && isPlaying {
+                        ProgressView().tint(.white)
+                    }
+                }
+        } else {
+            VideoSurface(isLive: video.isLive, fullBleed: fullBleed)
+        }
+    }
+
+    var body: some View {
+        Group {
+            if theme.isRetro && video.isLive && video.url == nil {
+                RetroLivePlayer(video: video, position: $position, liveEdge: liveEdge) { dismiss() }
+            } else {
+                GeometryReader { geo in
+                    if geo.size.width > geo.size.height { landscape } else { portrait }
+                }
+            }
+        }
+        .background(Color.black.ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
+        .statusBarHidden(true)
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .sleep: SleepModeSheet(episodeRemaining: duration - position)
+            case .subtitles:
+                SubtitlesSheet(title: video.title, engine: engine, jellyfin: jellyfin, switching: switchingTracks,
+                               onAudio: chooseAudio, onSubtitle: chooseSubtitle, identity: video.identity, external: $external)
+            case .airplay: AirPlaySheet()
+            case .chapters: ChaptersSheet(chapters: video.url == nil ? MockData.vodChapters : video.chapters, duration: duration) { position = $0 }
+            }
+        }
+        .onAppear {
+            guard engine == nil, let url = video.url else { return }
+            let engine = PlaybackEngine(url: url, start: video.position)
+            if let jellyfin { engine.subtitleOnLoad = Self.subtitleWish(for: jellyfin) }
+            self.engine = engine
+            if isPlaying {
+                engine.play(rate: speed)
+                scrobble(.start)
+            }
+        }
+        .onDisappear {
+            scrobble(.stop)
+            engine?.stop()
+            if let session = video.liveSession { Task { await model.server.leave(session) } }
+            if let stream = jellyfin {
+                let stoppedAt = position
+                Task { await model.jellyfin.reportStopped(stream, position: stoppedAt) }
+            }
+        }
+        .task(id: jellyfin?.url) {
+            // Jellyfin: report playback so Continue Watching and other devices stay current.
+            guard let stream = jellyfin else { return }
+            await model.jellyfin.reportStart(stream, position: position)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled else { return }
+                await model.jellyfin.reportProgress(stream, position: position, paused: !isPlaying)
+            }
+        }
+        .task(id: video.liveSession?.id) {
+            // Keep the server's live session (and its tuner) while this player is open.
+            guard let session = video.liveSession else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                do {
+                    try await model.server.keepAlive(session)
+                } catch let error as ServerError where error.status == 410 {
+                    withAnimation { skipToast = "Live TV ended: \(error.message.components(separatedBy: ": ").last ?? error.message)" }
+                    return
+                } catch {}
+            }
+        }
+        .onChange(of: engine?.duration) { _, edge in
+            // Live: the end of what the server has buffered is the live edge (Time Warp's range).
+            if video.isLive, let edge, edge > 0 { liveEdge = edge }
+        }
+        .onChange(of: engine?.currentTime) { _, time in
+            guard let time, abs(time - position) > 0.01 else { return }
+            position = time
+            if let segment = currentSegment, model.autoSkip.contains(segment.kind) { skip(segment) }
+        }
+        .onChange(of: position) { _, new in
+            // Scrubbing, ±10 s, chapters and Smart Skip all move `position`; follow them.
+            if let engine, abs(new - engine.currentTime) > 1.5 { engine.seek(to: new) }
+            // Jellyfin episodes roll into the next one.
+            if video.upNextID != nil, engine != nil, duration > 1, duration - new < 0.75 { playNext() }
+        }
+        .onChange(of: isPlaying) { _, playing in
+            if playing { engine?.play(rate: speed) } else { engine?.pause() }
+            scrobble(playing ? .start : .pause)
+        }
+        .onChange(of: speed) { _, rate in engine?.setRate(rate) }
+        .task(id: isPlaying) {
+            // The design's placeholder clock, for content without a stream.
+            guard video.url == nil else { return }
+            while isPlaying && !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                tick()
+            }
+        }
+    }
+
+    /// Tells Trakt (when signed in) what's playing: movies and episodes with known ids.
+    private func scrobble(_ action: TraktScrobbleAction) {
+        guard !video.isLive, video.url != nil, let item = video.identity?.traktItem else { return }
+        let progress = duration > 1 ? position / duration : 0
+        Task { await model.trakt.scrobble(action, item: item, progress: progress) }
+    }
+
+    private func tick() {
+        if video.isLive {
+            let wasAtLive = position >= liveEdge - 1
+            liveEdge = min(liveEdge + 1, duration)
+            position = wasAtLive ? liveEdge : min(position + speed, liveEdge)
+        } else {
+            position = min(position + speed, duration)
+            if let segment = currentSegment, model.autoSkip.contains(segment.kind) {
+                skip(segment)
+            }
+        }
+    }
+
+    // MARK: Derived state
+
+    private var fraction: Double { position / duration }
+    private var behindLive: TimeInterval { max(0, liveEdge - position) }
+    // MARK: Up Next (Jellyfin episodes)
+
+    @State private var startedNext = false
+
+    /// Real episodes show Up Next for the last 30 s or during the outro; the demo always shows it.
+    private var showsUpNextCard: Bool {
+        guard video.upNext != nil else { return false }
+        guard video.upNextID != nil else { return currentSegment == nil }
+        return duration - position <= 30 || currentSegment?.kind == .outro
+    }
+
+    private var upNextCaption: String {
+        guard video.upNextID != nil else { return "Starts in 8s" }
+        let left = Int((duration - position).rounded(.up))
+        return left <= 10 ? "Starts in \(max(left, 0))s" : "Tap to play now"
+    }
+
+    private func playNext() {
+        guard let id = video.upNextID, !startedNext else { return }
+        startedNext = true
+        model.playJellyfinNext(id)
+    }
+
+    // MARK: Audio & subtitles (Jellyfin)
+
+    private func chooseAudio(_ track: JellyfinMediaStream) {
+        guard let stream = jellyfin, track.index != stream.audioIndex else { return }
+        // A file playing as is carries all its audio tracks: AVPlayer switches in place.
+        if stream.method != .transcode, let engine, engine.audioOptions.count == stream.audioTracks.count,
+           let ordinal = stream.audioTracks.firstIndex(of: track) {
+            engine.selectAudio(ordinal)
+            jellyfin?.audioIndex = track.index
+            return
+        }
+        // A converted stream has only the audio it was asked for.
+        restream(audio: track.index, subtitle: stream.subtitleIndex)
+    }
+
+    private func chooseSubtitle(_ track: JellyfinMediaStream?) {
+        guard let stream = jellyfin, track?.index != stream.subtitleIndex else { return }
+        if let track {
+            if stream.switchesLocally(subtitle: track), let engine, engine.selectSubtitle(Self.target(track, in: stream)) {
+                jellyfin?.subtitleIndex = track.index
+                return
+            }
+        } else if let engine, stream.subtitleTrack?.deliveryMethod != "Encode" {
+            // Off, unless the current subtitles are burned into the picture.
+            engine.selectSubtitle(nil)
+            jellyfin?.subtitleIndex = nil
+            return
+        }
+        restream(audio: stream.audioIndex, subtitle: track?.index)
+    }
+
+    /// Where `track` sits among the subtitle renditions of the stream's master playlist.
+    private static func target(_ track: JellyfinMediaStream, in stream: JellyfinStream) -> PlaybackEngine.SubtitleTarget {
+        let renditions = stream.subtitleTracks.filter { $0.deliveryMethod == "Hls" }
+        return .init(title: track.displayTitle ?? track.name, language: track.language,
+                     ordinal: renditions.firstIndex(of: track) ?? -1, count: renditions.count)
+    }
+
+    /// Shows the subtitles Jellyfin chose for this stream (off when none, or burned in).
+    private static func subtitleWish(for stream: JellyfinStream) -> PlaybackEngine.SubtitleWish {
+        guard let track = stream.subtitleTrack, stream.switchesLocally(subtitle: track) else { return .off }
+        return .track(target(track, in: stream))
+    }
+
+    /// Asks Jellyfin for the same video with other tracks and continues from here.
+    private func restream(audio: Int?, subtitle: Int?) {
+        guard let stream = jellyfin, !switchingTracks else { return }
+        switchingTracks = true
+        let resumeAt = position
+        Task {
+            defer { switchingTracks = false }
+            do {
+                let next = try await model.jellyfin.restream(stream, audioIndex: audio, subtitleIndex: subtitle, position: resumeAt)
+                engine?.stop()
+                let replacement = PlaybackEngine(url: next.url, start: position)
+                replacement.subtitleOnLoad = Self.subtitleWish(for: next)
+                engine = replacement
+                jellyfin = next
+                if isPlaying { replacement.play(rate: speed) }
+            } catch {
+                withAnimation { skipToast = "Couldn't switch tracks: \(error.localizedDescription)" }
+                try? await Task.sleep(for: .seconds(3))
+                withAnimation { skipToast = nil }
+            }
+        }
+    }
+
+    /// A server live session can rewind to when it was tuned, not to the programme's start.
+    private var startNoun: String { video.liveSession == nil ? "Program start" : "Tuned in" }
+    private var startVerb: String { video.liveSession == nil ? "Restart from" : "Back to" }
+
+    /// HLS plays a few segments behind the live edge, so real streams get more slack.
+    private var isWarping: Bool { video.isLive && behindLive > (engine == nil ? 2 : 15) }
+    private var currentSegment: SkipSegment? { video.segments.first { $0.contains(fraction) } }
+
+    private func skip(_ segment: SkipSegment) {
+        position = min(segment.end * duration, duration)
+        withAnimation { skipToast = "Skipped \(segment.kind.rawValue.lowercased())" }
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            withAnimation { skipToast = nil }
+        }
+    }
+
+    /// "8:00" + minutes → "8:47".
+    private func wallClock(_ offset: TimeInterval) -> String {
+        let parts = (video.programmeStart ?? "8:00").split(separator: ":").compactMap { Int($0) }
+        let startMinutes = (parts.first ?? 8) * 60 + (parts.count > 1 ? parts[1] : 0)
+        let total = startMinutes + Int(offset / 60)
+        return String(format: "%d:%02d", (total / 60 - 1) % 12 + 1, total % 60)
+    }
+
+    // MARK: Portrait
+
+    private var portrait: some View {
+        VStack(spacing: 0) {
+            surface(fullBleed: false)
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .overlay(alignment: .top) {
+                    HStack {
+                        GlassCircleButton(systemImage: "chevron.down", label: "Close") { dismiss() }
+                        Spacer()
+                        GlassEffectContainer {
+                            HStack(spacing: 9) {
+                                GlassCircleButton(systemImage: "airplayvideo", label: "AirPlay") { sheet = .airplay }
+                                moreMenu
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                }
+                .overlay(alignment: .bottomTrailing) { skipButton.padding(12) }
+                .overlay(alignment: .top) { commercialBanner.padding(.top, 60) }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8) {
+                        if video.isLive { LiveBadge() }
+                        if isWarping { warpPill(compact: true) }
+                    }
+                    .padding(.bottom, video.isLive ? 10 : 0)
+                    Text(video.title).font(.zTitle).tracking(-0.5).foregroundStyle(.white)
+                    Text(video.subtitle).font(.zed(14)).foregroundStyle(.white.opacity(0.5)).padding(.top, 4)
+
+                    timeline.padding(.top, 24)
+
+                    HStack(spacing: 40) {
+                        leadingTransport(large: false)
+                        playPauseButton(size: 70)
+                        trailingTransport(large: false)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 24)
+
+                    GlassEffectContainer(spacing: 10) {
+                        HStack(spacing: 10) {
+                            pill { Button { sheet = .subtitles } label: { Text("Audio & Subtitles").font(.zed(13.5, .semibold)).frame(maxWidth: .infinity) } }
+                            pill { speedMenuLabel.frame(width: 40) }
+                            pill { sleepLabel.frame(width: 40) }
+                        }
+                    }
+                    .padding(.top, 30)
+
+                    if video.isLive { liveActions.padding(.top, 12) }
+                    if !video.segments.isEmpty { autoSkipMenu.padding(.top, 12) }
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, 24)
+            }
+        }
+        .overlay(alignment: .bottom) { toast }
+    }
+
+    // MARK: Landscape
+
+    private var landscape: some View {
+        ZStack {
+            surface(fullBleed: true)
+                .ignoresSafeArea()
+                .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { showsChrome.toggle() } }
+
+            if showsChrome {
+                VStack(spacing: 0) {
+                    topBar
+                    Spacer()
+                    VStack(spacing: 18) {
+                        if isWarping { warpPill(compact: false) }
+                        HStack(spacing: 56) {
+                            leadingTransport(large: true)
+                            playPauseButton(size: 88)
+                            trailingTransport(large: true)
+                        }
+                    }
+                    Spacer()
+                    HStack(alignment: .bottom) {
+                        Spacer()
+                        if showsUpNextCard, let upNext = video.upNext {
+                            UpNextCard(title: upNext, artwork: video.upNextArtwork, caption: upNextCaption) {
+                                if video.upNextID != nil { playNext() }
+                            }
+                        } else if let currentSegment, currentSegment.kind != .commercial {
+                            skipButton
+                        }
+                    }
+                    .padding(.bottom, 18)
+                    bottomControls
+                }
+                .padding(.horizontal, 30)
+                .padding(.vertical, 24)
+                .background {
+                    VStack {
+                        LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom).frame(height: 120)
+                        Spacer()
+                        LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .top, endPoint: .bottom).frame(height: 180)
+                    }
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                }
+                .overlay(alignment: .top) { commercialBanner.padding(.top, 24) }
+                .transition(.opacity)
+            }
+        }
+        .overlay(alignment: .bottom) { toast }
+    }
+
+    private var topBar: some View {
+        HStack(alignment: .top) {
+            HStack(spacing: 16) {
+                GlassCircleButton(systemImage: "chevron.left", size: 44, label: "Close") { dismiss() }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 10) {
+                        Text(video.title).font(.zed(20, .bold)).tracking(-0.4)
+                        if video.isLive { LiveBadge(compact: true) }
+                    }
+                    Text(video.subtitle).font(.zed(13)).foregroundStyle(.white.opacity(0.6))
+                }
+            }
+            Spacer()
+            GlassEffectContainer {
+                HStack(spacing: 10) {
+                    GlassCircleButton(systemImage: "airplayvideo", size: 44, label: "AirPlay") { sheet = .airplay }
+                    GlassCircleButton(systemImage: "pip.enter", size: 44, label: "Picture in Picture") {
+                        dismiss()
+                        model.showsMultiview = true
+                    }
+                    moreMenu
+                }
+            }
+        }
+        .foregroundStyle(.white)
+    }
+
+    private var bottomControls: some View {
+        VStack(spacing: 12) {
+            timeline
+            HStack {
+                Spacer()
+                GlassEffectContainer(spacing: 10) {
+                    HStack(spacing: 10) {
+                        pill { Button { sheet = .subtitles } label: { Text("Audio & Subtitles").font(.zed(13.5, .semibold)).padding(.horizontal, 10) } }
+                        if video.isLive {
+                            pill { Button { position = 0 } label: { Label("\(startVerb) \(wallClock(0))", systemImage: "backward.end").font(.zed(13.5, .bold)).padding(.horizontal, 10) } }
+                                .foregroundStyle(Palette.Zedtel.goldLight)
+                            pill { recordButton.padding(.horizontal, 10) }
+                        } else {
+                            if video.url == nil {
+                                pill { Button { sheet = .chapters } label: { Text("Chapters").font(.zed(13.5, .semibold)).padding(.horizontal, 10) } }
+                            }
+                            if !video.segments.isEmpty { pill { autoSkipMenu.padding(.horizontal, 10) } }
+                        }
+                        pill { speedMenuLabel.padding(.horizontal, 4) }
+                        pill { sleepLabel.padding(.horizontal, 4) }
+                    }
+                }
+                Spacer()
+            }
+        }
+    }
+
+    // MARK: Timeline
+
+    @ViewBuilder private var timeline: some View {
+        if video.isLive {
+            VStack(spacing: 10) {
+                HStack {
+                    Label("\(startNoun) · \(wallClock(0))", systemImage: "clock.arrow.circlepath")
+                        .foregroundStyle(Palette.Zedtel.goldLight)
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Circle().fill(Palette.live).frame(width: 7, height: 7)
+                        Text("Live edge · \(wallClock(liveEdge))")
+                    }
+                    .foregroundStyle(.white.opacity(0.75))
+                }
+                .font(.zed(12, .semibold))
+                Scrubber(
+                    value: Binding(get: { liveEdge > 0 ? position / liveEdge : 1 }, set: { position = $0 * liveEdge }),
+                    tint: Palette.Zedtel.goldLight,
+                    track: Palette.Zedtel.gold.opacity(0.45),
+                    liveEdge: true
+                )
+                .accessibilityLabel("Time Warp position")
+                .accessibilityValue(isWarping ? "\(behindLive.clock) behind live" : "Live")
+                HStack {
+                    Text("\(wallClock(position)) · \(Int(position / 60)) min in")
+                    Spacer()
+                    Text(isWarping ? "−\(behindLive.clock) to live" : "LIVE")
+                }
+                .font(.zed(13)).monospacedDigit().foregroundStyle(.white.opacity(0.7))
+            }
+        } else {
+            VStack(spacing: 8) {
+                Scrubber(
+                    value: Binding(get: { fraction }, set: { position = $0 * duration }),
+                    marks: video.chapterMarks,
+                    segments: video.segments,
+                    tint: Palette.Zedtel.tealBright,
+                    trickplay: video.trickplay,
+                    duration: duration
+                )
+                .accessibilityLabel("Playback position")
+                .accessibilityValue(position.clock)
+                if !video.segments.isEmpty {
+                    HStack(spacing: 18) {
+                        legend(Color.tile(hue: 200, brightness: 0.8), "Intro / Outro")
+                        legend(Palette.Zedtel.gold, "Commercial")
+                        Spacer()
+                        Text(model.autoSkip.isEmpty ? "Auto-skip off" : "Auto-skip enabled").foregroundStyle(.white.opacity(0.4))
+                    }
+                    .font(.zed(11.5)).foregroundStyle(.white.opacity(0.55))
+                }
+                HStack {
+                    Text(position.clock)
+                    Spacer()
+                    Text("-" + (duration - position).clock)
+                }
+                .font(.zCaption).monospacedDigit().foregroundStyle(.white.opacity(0.55))
+            }
+        }
+    }
+
+    private func legend(_ color: Color, _ label: String) -> some View {
+        HStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 10, height: 6)
+            Text(label)
+        }
+    }
+
+    // MARK: Smart Skip
+
+    @ViewBuilder private var skipButton: some View {
+        if let segment = currentSegment, segment.kind != .commercial {
+            Button { skip(segment) } label: {
+                Label(segment.kind == .intro ? "Skip Intro" : "Skip Credits", systemImage: "forward.fill")
+                    .labelStyle(TrailingIconLabelStyle())
+                    .font(.zed(15, .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 22)
+                    .frame(height: 48)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+        }
+    }
+
+    @ViewBuilder private var commercialBanner: some View {
+        if let segment = currentSegment, segment.kind == .commercial {
+            let remaining = (segment.end - fraction) * duration
+            HStack(spacing: 12) {
+                Label("Commercial break detected · \(remaining.clock)", systemImage: "tv")
+                    .font(.zed(13.5, .semibold))
+                    .foregroundStyle(Palette.Zedtel.goldLight)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Button { skip(segment) } label: {
+                    Text("Skip Ads").font(.zed(13.5, .bold)).foregroundStyle(Color(hex: 0x071814))
+                        .padding(.horizontal, 16).frame(height: 36)
+                        .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.leading, 18).padding(.trailing, 6)
+            .frame(height: 48)
+            .background(Palette.Zedtel.gold.opacity(0.3), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 16)
+            .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
+
+    private var autoSkipMenu: some View {
+        Menu {
+            ForEach(SkipSegment.Kind.allCases, id: \.self) { kind in
+                Toggle(kind.rawValue, isOn: Binding(
+                    get: { model.autoSkip.contains(kind) },
+                    set: { on in if on { model.autoSkip.insert(kind) } else { model.autoSkip.remove(kind) } }
+                ))
+            }
+        } label: {
+            Text(model.autoSkip.isEmpty ? "Auto-skip: Off" : "Auto-skip: " + SkipSegment.Kind.allCases.filter { model.autoSkip.contains($0) }.map(\.rawValue).joined(separator: " · "))
+                .font(.zed(13, .semibold))
+                .foregroundStyle(.white)
+        }
+    }
+
+    @ViewBuilder private var toast: some View {
+        if let skipToast {
+            Text(skipToast)
+                .font(.zed(13, .semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16).padding(.vertical, 9)
+                .glassEffect(.regular, in: Capsule())
+                .padding(.bottom, 40)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    // MARK: Time Warp
+
+    private func warpPill(compact: Bool) -> some View {
+        Label("TIME WARP · −\(behindLive.clock) from live", systemImage: "clock.arrow.circlepath")
+            .font(.zed(compact ? 11 : 14, .bold))
+            .foregroundStyle(Palette.Zedtel.goldLight)
+            .padding(.horizontal, compact ? 10 : 18)
+            .padding(.vertical, compact ? 4 : 9)
+            .background(Palette.Zedtel.gold.opacity(0.28), in: Capsule())
+            .overlay(Capsule().strokeBorder(Palette.Zedtel.goldLight.opacity(0.5), lineWidth: 1))
+    }
+
+    private var liveActions: some View {
+        HStack(spacing: 10) {
+            Button { position = 0 } label: {
+                Label("\(startVerb) \(wallClock(0))", systemImage: "backward.end")
+                    .font(.zed(13.5, .bold))
+                    .foregroundStyle(Palette.Zedtel.goldLight)
+                    .frame(maxWidth: .infinity).frame(height: 44)
+                    .background(Palette.Zedtel.gold.opacity(0.25), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Palette.Zedtel.goldLight.opacity(0.45), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            recordButton
+                .frame(height: 44)
+                .padding(.horizontal, 16)
+                .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        }
+    }
+
+    private var recordButton: some View {
+        let on = model.recordingSeries.contains(video.title)
+        return Button {
+            if on { model.recordingSeries.remove(video.title) } else { model.recordingSeries.insert(video.title) }
+        } label: {
+            HStack(spacing: 7) {
+                Circle().fill(Palette.live).frame(width: 9, height: 9)
+                Text(on ? "Recording" : "Record").font(.zed(13.5, .semibold))
+            }
+            .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder private func leadingTransport(large: Bool) -> some View {
+        if video.isLive {
+            transportCaption(systemImage: "backward.end.fill", caption: "Start over", large: large) { position = 0 }
+        } else {
+            seekButton(forward: false, large: large)
+        }
+    }
+
+    @ViewBuilder private func trailingTransport(large: Bool) -> some View {
+        if video.isLive {
+            transportCaption(systemImage: "forward.end.fill", caption: "Jump to live", large: large) { position = liveEdge }
+                .opacity(isWarping ? 1 : 0.4)
+                .disabled(!isWarping)
+        } else {
+            seekButton(forward: true, large: large)
+        }
+    }
+
+    private func transportCaption(systemImage: String, caption: String, large: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: systemImage)
+                    .font(.system(size: large ? 22 : 18, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: large ? 58 : 50, height: large ? 58 : 50)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                Text(caption).font(.zed(11)).foregroundStyle(.white.opacity(0.6))
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func playPauseButton(size: CGFloat) -> some View {
+        Button { isPlaying.toggle() } label: {
+            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: size * 0.32, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel(isPlaying ? "Pause" : "Play")
+    }
+
+    private func seekButton(forward: Bool, large: Bool) -> some View {
+        Button {
+            position = min(max(position + (forward ? 10 : -10), 0), duration)
+        } label: {
+            Image(systemName: forward ? "goforward.10" : "gobackward.10")
+                .font(.system(size: large ? 38 : 28, weight: .regular))
+                .foregroundStyle(.white)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(forward ? "Skip forward 10 seconds" : "Skip back 10 seconds")
+    }
+
+    private func pill<Content: View>(@ViewBuilder _ label: () -> Content) -> some View {
+        label()
+            .foregroundStyle(.white)
+            .frame(height: 46)
+            .padding(.horizontal, 8)
+            .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var speedMenuLabel: some View {
+        Menu {
+            ForEach([0.5, 0.75, 1, 1.25, 1.5, 2], id: \.self) { value in
+                Button { speed = value } label: {
+                    if value == speed { Label(speedText(value), systemImage: "checkmark") } else { Text(speedText(value)) }
+                }
+            }
+        } label: {
+            Text(speedText(speed)).font(.zed(13, .bold)).foregroundStyle(.white)
+        }
+        .accessibilityLabel("Playback speed")
+    }
+
+    private var sleepLabel: some View {
+        Button { sheet = .sleep } label: {
+            Image(systemName: model.sleep.isActive ? "moon.zzz.fill" : "moon.zzz")
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(model.sleep.isActive ? Palette.Zedtel.goldLight : .white)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Sleep Mode")
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            Button { sheet = .sleep } label: { Label("Sleep Mode", systemImage: "moon.zzz") }
+            Button { sheet = .subtitles } label: { Label("Audio & Subtitles", systemImage: "captions.bubble") }
+            if video.isLive {
+                Button { position = 0 } label: { Label(video.liveSession == nil ? "Time Warp to Start" : "Time Warp to Tune-in", systemImage: "backward.end") }
+                Button { model.recordingSeries.insert(video.title) } label: { Label("Record", systemImage: "record.circle") }
+            } else if video.url == nil {
+                Button { sheet = .chapters } label: { Label("Chapters", systemImage: "list.bullet") }
+            }
+            Button { dismiss(); model.showsMultiview = true } label: { Label("Multiview", systemImage: "rectangle.split.2x2") }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 38, height: 38)
+        }
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel("More")
+    }
+
+    private func speedText(_ value: Double) -> String {
+        value == value.rounded() ? "\(Int(value))×" : String(format: "%g×", value)
+    }
+}
+
+struct TrailingIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 9) {
+            configuration.title
+            configuration.icon
+        }
+    }
+}
+
+/// Placeholder for the video layer; swap for an `AVPlayerLayer` host once sources are wired up.
+struct VideoSurface: View {
+    var isLive = false
+    var fullBleed = false
+    var hue: Double? = nil
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            if let hue {
+                LinearGradient(colors: [Color.tile(hue: hue, brightness: 0.4), Color.tile(hue: hue, brightness: 0.14)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            } else {
+                LinearGradient(colors: [Color(hex: 0x12403A), Color(hex: 0x061310)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+            Stripes(spacing: 20)
+            if fullBleed {
+                RadialGradient(colors: [.clear, .black.opacity(0.55)], center: .center, startRadius: 200, endRadius: 900)
+            }
+            Text(fullBleed ? "FULL-BLEED VIDEO" : "VIDEO")
+                .font(.mono(9))
+                .foregroundStyle(.white.opacity(0.3))
+                .padding(12)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Scrubber with chapter ticks, Smart Skip segments and an optional live-edge tick. With
+/// trickplay, dragging shows the frame under the thumb.
+struct Scrubber: View {
+    @Binding var value: Double
+    var marks: [Double] = []
+    var segments: [SkipSegment] = []
+    var tint: Color
+    var track: Color = .white.opacity(0.2)
+    var liveEdge = false
+    var trickplay: Trickplay? = nil
+    var duration: TimeInterval = 0
+
+    @State private var dragging = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(track).frame(height: liveEdge ? 10 : 6)
+                ForEach(segments, id: \.self) { segment in
+                    Rectangle()
+                        .fill(segment.kind == .commercial ? Palette.Zedtel.gold : Color.tile(hue: 200, brightness: 0.8))
+                        .frame(width: width * (segment.end - segment.start), height: 6)
+                        .offset(x: width * segment.start)
+                }
+                Capsule().fill(tint).frame(width: width * value, height: liveEdge ? 10 : 6)
+                ForEach(marks, id: \.self) { mark in
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(.white.opacity(mark < value ? 0.5 : 0.35))
+                        .frame(width: 2, height: 12)
+                        .offset(x: width * mark - 1)
+                }
+                if liveEdge {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Palette.live)
+                        .frame(width: 3, height: 22)
+                        .shadow(color: Palette.live, radius: 4)
+                        .offset(x: width - 3)
+                }
+                Circle()
+                    .fill(.white)
+                    .frame(width: liveEdge ? 22 : 16, height: liveEdge ? 22 : 16)
+                    .shadow(color: .black.opacity(0.5), radius: 4, y: 2)
+                    .overlay(Circle().strokeBorder(tint.opacity(liveEdge ? 0.4 : 0), lineWidth: 5).padding(-5))
+                    .offset(x: width * value - (liveEdge ? 11 : 8))
+            }
+            .frame(maxHeight: .infinity)
+            .overlay(alignment: .topLeading) {
+                if dragging, let trickplay, duration > 0, let tile = trickplay.tile(at: value * duration) {
+                    let previewWidth: CGFloat = 168
+                    let previewHeight = previewWidth * CGFloat(trickplay.height) / CGFloat(max(trickplay.width, 1))
+                    TrickplayPreview(trickplay: trickplay, tile: tile, width: previewWidth, time: value * duration)
+                        .offset(x: min(max(width * value - previewWidth / 2, 0), max(width - previewWidth, 0)),
+                                y: -(previewHeight + 14))
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { drag in
+                    if !dragging { withAnimation(.easeOut(duration: 0.15)) { dragging = true } }
+                    value = min(max(drag.location.x / width, 0), 1)
+                }
+                .onEnded { _ in withAnimation(.easeOut(duration: 0.2)) { dragging = false } })
+        }
+        .frame(height: 26)
+    }
+}
+
+/// One still cut from a trickplay tile sheet, with its time.
+private struct TrickplayPreview: View {
+    var trickplay: Trickplay
+    var tile: Trickplay.Tile
+    var width: CGFloat
+    var time: TimeInterval
+
+    var body: some View {
+        let height = width * CGFloat(trickplay.height) / CGFloat(max(trickplay.width, 1))
+        AsyncImage(url: tile.sheet) { phase in
+            if let image = phase.image {
+                image.resizable()
+                    .frame(width: width * CGFloat(trickplay.columns), height: height * CGFloat(trickplay.rows))
+                    .offset(x: -width * CGFloat(tile.column), y: -height * CGFloat(tile.row))
+                    .frame(width: width, height: height, alignment: .topLeading)
+            } else {
+                Color.black.opacity(0.6)
+            }
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(alignment: .bottom) {
+            Text(time.clock)
+                .font(.zed(12, .semibold)).monospacedDigit().foregroundStyle(.white)
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(.black.opacity(0.55), in: Capsule())
+                .padding(6)
+        }
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 1))
+        .shadow(color: .black.opacity(0.5), radius: 8, y: 3)
+    }
+}
+
+private struct UpNextCard: View {
+    var title: String
+    var artwork: URL? = nil
+    var caption = "Starts in 8s"
+    var action: () -> Void = {}
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                RemoteArtwork(url: artwork, cornerRadius: 8).frame(width: 78, height: 44)
+                VStack(alignment: .leading, spacing: 3) {
+                    Eyebrow(text: "Up Next", color: .white.opacity(0.45), size: 9.5)
+                    Text(title).font(.zed(14, .semibold)).lineLimit(1)
+                    Text(caption).font(.zCaption).monospacedDigit().foregroundStyle(.white.opacity(0.45))
+                }
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.white)
+            .padding(12)
+            .frame(width: 280)
+            .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Up next: \(title). \(caption)")
+    }
+}
+
+#Preview("Portrait") {
+    PlayerView(video: MockData.neonHarvest).environment(AppModel())
+}
+
+#Preview("Live", traits: .landscapeLeft) {
+    PlayerView(video: MockData.playable(for: MockData.featuredLive)).environment(AppModel())
+}
+
+#Preview("Smart Skip", traits: .landscapeLeft) {
+    PlayerView(video: MockData.coastalLine).environment(AppModel())
+}
