@@ -34,7 +34,7 @@ extension MockData {
 
     static let dvrProviders: [DVRProvider] = [
         DVRProvider(name: "Local DVR", detail: "This device · 128 GB used of 256 GB", letter: "L", hue: 150, needsSignIn: false),
-        DVRProvider(name: "Transfuse Server", detail: "UHF server · network DVR · 1.2 TB", letter: "T", hue: 170, needsSignIn: false),
+        DVRProvider(name: "Diffuse", detail: "UHF server · network DVR · 1.2 TB", letter: "T", hue: 170, needsSignIn: false),
         DVRProvider(name: "Network Storage (NAS)", detail: "SMB · nas.local/dvr · 4 TB", letter: "N", hue: 200, needsSignIn: true),
         DVRProvider(name: "Google Drive", detail: "alex@gmail.com · 84 GB free", letter: "G", hue: 130, needsSignIn: true),
         DVRProvider(name: "OneDrive", detail: "Microsoft 365 · 1 TB", letter: "O", hue: 220, needsSignIn: true),

@@ -379,13 +379,13 @@ final class ServerExitTests: XCTestCase {
         XCTAssertEqual(exits.map(\.kindLabel), ["WireGuard", "HTTP proxy"])
         let channel = try JSONDecoder().decode(ServerChannel.self, from: Data(#"{"id":"c","name":"CBS","exit":"a"}"#.utf8))
         XCTAssertEqual(channel.exit, "a")
-        let status = try JSONDecoder().decode(ServerStatus.self, from: Data(#"{"name":"vm","product":"Transfuse Server","version":"0.1","passwordRequired":false,"signedIn":true,"vpnExits":true,"exits":2}"#.utf8))
+        let status = try JSONDecoder().decode(ServerStatus.self, from: Data(#"{"name":"vm","product":"Diffuse","version":"0.1","passwordRequired":false,"signedIn":true,"vpnExits":true,"exits":2}"#.utf8))
         XCTAssertEqual(status.vpnExits, true)
         XCTAssertEqual(status.exits, 2)
     }
 }
 
-/// The app's client against a running Transfuse Server with a VPN exit to test through:
+/// The app's client against a running Diffuse with a VPN exit to test through:
 /// TRANSFUSE_TEST_SERVER=http://127.0.0.1:8124 TRANSFUSE_TEST_PASSWORD=pw
 /// TRANSFUSE_TEST_PROXY=http://127.0.0.1:18888 (a forward proxy that serves tv.example.com).
 final class ServerExitIntegrationTests: XCTestCase {

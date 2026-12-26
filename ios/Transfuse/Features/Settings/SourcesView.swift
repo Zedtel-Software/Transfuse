@@ -89,7 +89,7 @@ struct SourcesView: View {
         return names.compactMap { UTType(filenameExtension: $0) } + [.plainText]
     }
 
-    private static let serverRow = "Transfuse Server"
+    private static let serverRow = "Diffuse"
 
     private static let jellyfinRow = "Jellyfin"
     private static let calibreRow = "Calibre"
@@ -134,7 +134,7 @@ struct SourcesView: View {
         return row
     }
 
-    /// The Transfuse Server and Jellyfin rows show the real connections.
+    /// The Diffuse server and Jellyfin rows show the real connections.
     private func display(_ row: Integration) -> Integration {
         if row.name == Self.jellyfinRow { return displayJellyfin(row) }
         if row.name == Self.calibreRow { return displayCalibre(row) }
@@ -201,7 +201,7 @@ struct SourcesView: View {
         return row
     }
 
-    /// VPN routing lives on the Transfuse Server (per channel, station or podcast).
+    /// VPN routing lives on the Diffuse server (per channel, station or podcast).
     private func displayVPN(_ row: Integration) -> Integration {
         var row = row
         let server = model.server
@@ -213,7 +213,7 @@ struct SourcesView: View {
         } else {
             row.action = .connect
             row.actionTitle = "Set Up"
-            row.detail = server.isConnected ? "Update your Transfuse Server for VPN exits" : "Needs a Transfuse Server"
+            row.detail = server.isConnected ? "Update your Diffuse server for VPN exits" : "Needs a Diffuse server"
         }
         return row
     }
@@ -297,7 +297,7 @@ private struct IntegrationRow: View {
     var action: () -> Void
     /// Still tappable when connected (opens the row's settings).
     var managesConnection: Bool {
-        ["Transfuse Server", "Jellyfin", "Calibre", "VPN Exits", "Trakt", "TheTVDB", "OpenSubtitles", "API Keys"].contains(row.name)
+        ["Diffuse", "Jellyfin", "Calibre", "VPN Exits", "Trakt", "TheTVDB", "OpenSubtitles", "API Keys"].contains(row.name)
     }
 
     var body: some View {

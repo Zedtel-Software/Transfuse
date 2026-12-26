@@ -3,7 +3,7 @@ import Observation
 import UIKit
 import UserNotifications
 
-/// Push notifications from the Transfuse Server: permission, the APNs device token, which
+/// Push notifications from the Diffuse server: permission, the APNs device token, which
 /// events to hear about, and what to do when one is tapped.
 @MainActor
 @Observable

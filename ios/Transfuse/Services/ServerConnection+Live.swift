@@ -1,6 +1,6 @@
 import Foundation
 
-// Live TV on a Transfuse Server: the guide in the Live screens' shape, live sessions, and
+// Live TV on a Diffuse server: the guide in the Live screens' shape, live sessions, and
 // recording from the guide.
 extension ServerConnection {
     /// How much of the guide the Live TV screens lay out from the current half hour.

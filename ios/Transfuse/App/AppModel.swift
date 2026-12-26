@@ -262,7 +262,7 @@ final class AppModel {
     var showsSettings = false
 
     let sleep = SleepTimer()
-    /// Transfuse Server (DVR). The DVR screens show demo content until one is connected.
+    /// Diffuse (DVR). The DVR screens show demo content until one is connected.
     let server = ServerConnection()
     /// Jellyfin (movies, shows, music). Library and Home show demo content until one is connected.
     let jellyfin = JellyfinConnection()
@@ -311,7 +311,7 @@ final class AppModel {
     var activeProfile: Profile { profiles.first { $0.name == profileName } ?? profiles[0] }
     var isKidsMode: Bool { activeProfile.isKid }
 
-    /// Push notifications from the Transfuse Server.
+    /// Push notifications from the Diffuse server.
     let push = PushNotifications.shared
 
     /// A tapped notification: a finished recording plays; otherwise Live TV opens (DVR).

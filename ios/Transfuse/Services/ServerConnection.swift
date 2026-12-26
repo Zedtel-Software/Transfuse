@@ -3,7 +3,7 @@ import Observation
 
 import UIKit
 
-/// The app's link to a Transfuse Server: where it is, the session token (Keychain), and the
+/// The app's link to a Diffuse server: where it is, the session token (Keychain), and the
 /// DVR state the screens show. Without a server the DVR screens keep their demo content.
 @MainActor
 @Observable
@@ -90,7 +90,7 @@ final class ServerConnection {
         defaults.set(url.absoluteString, forKey: Self.remoteKey)
     }
     var isConnected: Bool { state == .connected }
-    var name: String { status?.name ?? baseURL?.host() ?? "Transfuse Server" }
+    var name: String { status?.name ?? baseURL?.host() ?? "Diffuse" }
     var tuners: Int { status?.tuners ?? 2 }
     /// Recordings capturing right now (kept current by the event stream).
     var busyTuners: Int { recordings.filter { $0.status == .recording }.count }
@@ -209,7 +209,7 @@ final class ServerConnection {
     }
 
     func checkExit(_ id: String) async throws -> ServerExitLocation {
-        guard let api else { throw ServerError(status: 0, message: "Not connected to a Transfuse Server.") }
+        guard let api else { throw ServerError(status: 0, message: "Not connected to a Diffuse server.") }
         return try await api.checkExit(id)
     }
 

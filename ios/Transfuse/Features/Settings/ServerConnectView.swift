@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Settings › Sources › Transfuse Server: connect to the DVR server on your network.
+/// Settings › Sources › Diffuse: connect to the DVR server on your network.
 struct ServerConnectView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
@@ -22,7 +22,7 @@ struct ServerConnectView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    SheetHeader(systemImage: "server.rack", title: "Transfuse Server",
+                    SheetHeader(systemImage: "server.rack", title: "Diffuse",
                                 subtitle: server.isConnected ? "Connected · \(server.name)" : "Record live TV on your own DVR",
                                 tint: Color.tile(hue: 165, brightness: 0.7))
                         .padding(.bottom, 10)
@@ -33,7 +33,7 @@ struct ServerConnectView: View {
                 .frame(maxWidth: .infinity)
             }
             .background(Palette.background.ignoresSafeArea())
-            .navigationTitle("Transfuse Server")
+            .navigationTitle("Diffuse")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { CloseToolbar { dismiss() } }
         }
@@ -90,7 +90,7 @@ struct ServerConnectView: View {
             do {
                 let status = try await TransfuseAPI(baseURL: url).status(timeout: 6)
                 if let id = server.status?.id, status.id != id {
-                    remoteError = "\(url.host() ?? "That address") is a different Transfuse Server (\(status.name))."
+                    remoteError = "\(url.host() ?? "That address") is a different Diffuse (\(status.name))."
                 }
             } catch {
                 // Saved anyway: it may only answer from outside the home network.
@@ -111,7 +111,7 @@ struct ServerConnectView: View {
                         Text("Allow Local Network access for Transfuse in Settings › Privacy & Security to find servers automatically.")
                     } else {
                         ProgressView()
-                        Text("Looking for Transfuse Servers…")
+                        Text("Looking for Diffuse servers…")
                     }
                 }
                 .font(.zed(13)).foregroundStyle(Palette.textSecondary)
@@ -205,7 +205,7 @@ struct ServerConnectView: View {
             HStack(alignment: .top, spacing: 13) {
                 Image(systemName: "info.circle").foregroundStyle(Palette.accent)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Run Transfuse Server on a NAS or an always-on computer. It shows up above when it's on the same network; otherwise enter the address it prints when it starts (port 8000).")
+                    Text("Run Diffuse on a NAS or an always-on computer. It shows up above when it's on the same network; otherwise enter the address it prints when it starts (port 8000).")
                     Text("docker compose up -d").font(.mono(12)).foregroundStyle(Palette.textPrimary)
                 }
                 .font(.zed(13)).foregroundStyle(Palette.textSecondary)

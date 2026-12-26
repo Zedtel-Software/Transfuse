@@ -125,7 +125,7 @@ enum MockData {
     static let integrationGroups: [IntegrationGroup] = [
         IntegrationGroup(label: "Media Sources", rows: [
             Integration(name: "Jellyfin", detail: "home.local · 12,480 items synced", letter: "J", hue: 268, action: .connected, actionTitle: "Connected"),
-            Integration(name: "Transfuse Server", detail: "UHF live TV · 214 channels · EPG live", letter: "T", hue: 165, action: .connected, actionTitle: "Connected"),
+            Integration(name: "Diffuse", detail: "UHF live TV · 214 channels · EPG live", letter: "T", hue: 165, action: .connected, actionTitle: "Connected"),
             Integration(name: "Calibre", detail: "Your ebook library", letter: "C", hue: 30, action: .connect, actionTitle: "Connect"),
             Integration(name: "Import M3U Playlist", detail: "Load channels from a .m3u / .m3u8 file or URL", letter: "M", hue: 30, action: .chooseFile, actionTitle: "Choose File"),
             Integration(name: "Local Files", detail: "On-device library · 38 GB", letter: "L", hue: 150, action: .connected, actionTitle: "Connected"),

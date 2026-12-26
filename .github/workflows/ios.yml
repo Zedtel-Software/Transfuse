@@ -59,11 +59,7 @@ jobs:
       - name: Screenshot every screen in the Simulator
         if: success()
         run: scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/Transfuse.app "$RUNNER_TEMP/shots"
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: server/go.mod
-          cache: false
-      - name: Start a Transfuse Server with recordings
+      - name: Start a Diffuse server with recordings
         run: scripts/server-fixture.sh "$RUNNER_TEMP/server"
       - name: Start Jellyfin with test media
         id: jellyfin
@@ -108,7 +104,7 @@ jobs:
           TF_DEVICES: "iphone ipad"
           TF_WAIT: "9"
         run: scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/Transfuse.app "$RUNNER_TEMP/shots"
-      - name: Stop the Transfuse Server
+      - name: Stop the Diffuse server
         if: always()
         run: |
           for f in server source http; do kill "$(cat "$RUNNER_TEMP/server/$f.pid" 2>/dev/null)" 2>/dev/null || true; done

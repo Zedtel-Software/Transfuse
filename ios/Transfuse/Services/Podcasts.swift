@@ -67,12 +67,12 @@ enum PodcastError: LocalizedError, Equatable {
     case notAFeed
     case noEpisodes
     case http(Int)
-    /// The show plays through a VPN exit the Transfuse Server can't provide right now.
+    /// The show plays through a VPN exit the Diffuse server can't provide right now.
     case exitUnavailable
 
     var errorDescription: String? {
         switch self {
-        case .exitUnavailable: "This podcast is set to play through a VPN exit, but the Transfuse Server isn't connected or no longer has that exit."
+        case .exitUnavailable: "This podcast is set to play through a VPN exit, but the Diffuse server isn't connected or no longer has that exit."
         case .notAFeed: "That address isn't a podcast RSS feed."
         case .noEpisodes: "The feed has no playable episodes."
         case .http(let status): "The podcast server answered \(status)."

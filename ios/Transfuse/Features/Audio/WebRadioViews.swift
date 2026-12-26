@@ -201,7 +201,7 @@ struct StationEditor: View {
                             ForEach(model.server.exits) { Text("\($0.flag) \($0.name)").tag(Optional($0.id)) }
                         }
                     } footer: {
-                        Text("Listen through one of your Transfuse Server's VPN exits, e.g. for a station that only streams in its own country.")
+                        Text("Listen through one of your Diffuse server's VPN exits, e.g. for a station that only streams in its own country.")
                     }
                 }
                 if let failure {

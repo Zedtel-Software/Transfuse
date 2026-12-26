@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Recording Conflict + Manage Storage (design 6a). Live on a connected Transfuse Server.
+/// Recording Conflict + Manage Storage (design 6a). Live on a connected Diffuse.
 struct ConflictSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
@@ -473,7 +473,7 @@ struct AddNASSheet: View {
     }
 }
 
-/// Export Recording (design 17a). With a Transfuse Server the server converts the recording,
+/// Export Recording (design 17a). With a Diffuse server the server converts the recording,
 /// the app downloads it, then hands it to Files, Photos or the share sheet.
 struct DVRExportSheet: View {
     var recording: Recording

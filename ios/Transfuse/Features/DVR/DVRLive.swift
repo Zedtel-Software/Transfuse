@@ -2,7 +2,7 @@ import SwiftUI
 import Photos
 import UIKit
 
-// Transfuse Server data in the DVR screens' design.
+// Diffuse data in the DVR screens' design.
 
 extension Recording {
     /// A server recording, with TheTVDB's episode name and artwork when it was matched.
@@ -94,7 +94,7 @@ enum DVRFormat {
     }
 }
 
-/// Schedule a one-off recording or a weekly series on the Transfuse Server.
+/// Schedule a one-off recording or a weekly series on the Diffuse server.
 struct ScheduleRecordingSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model

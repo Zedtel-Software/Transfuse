@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Settings › Transfuse Server › Notifications: recording alerts on this device.
+/// Settings › Diffuse › Notifications: recording alerts on this device.
 struct NotificationSettingsSection: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL

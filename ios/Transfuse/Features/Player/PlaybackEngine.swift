@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 import UIKit
 
-/// AVPlayer behind `PlayerView` for real streams (Transfuse Server HLS). The player's own
+/// AVPlayer behind `PlayerView` for real streams (Diffuse HLS). The player's own
 /// controls stay in SwiftUI; this reports time and buffering, and takes play/pause/seek.
 @MainActor
 @Observable

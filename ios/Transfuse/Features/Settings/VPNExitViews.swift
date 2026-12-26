@@ -36,7 +36,7 @@ struct ExitPicker: View {
     }
 }
 
-/// The server's VPN exits in Settings › Transfuse Server: check where each one comes out, add
+/// The server's VPN exits in Settings › Diffuse: check where each one comes out, add
 /// a WireGuard config or proxy, delete.
 struct VPNExitsSection: View {
     @Environment(AppModel.self) private var model

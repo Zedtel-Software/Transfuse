@@ -24,7 +24,7 @@ final class AudioPlayer {
         var source: Source
         /// Resume point (podcasts).
         var startAt: TimeInterval = 0
-        /// Plays this instead of the source's own URL (a Transfuse Server relay through a VPN exit).
+        /// Plays this instead of the source's own URL (a Diffuse server relay through a VPN exit).
         var playbackURL: URL? = nil
     }
 

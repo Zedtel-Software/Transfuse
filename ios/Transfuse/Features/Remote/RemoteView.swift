@@ -340,7 +340,7 @@ struct RemotePanelSheet: View {
                     .buttonStyle(.plain)
             }
             OptionRow(title: "Save to") { EmptyView() } trailing: {
-                Text("Transfuse Server ›").font(.zed(13)).foregroundStyle(Palette.textSecondary)
+                Text("Diffuse ›").font(.zed(13)).foregroundStyle(Palette.textSecondary)
             }
         case .sleep:
             Text("Stop playback after a set time. Progress won't be saved while you sleep.")

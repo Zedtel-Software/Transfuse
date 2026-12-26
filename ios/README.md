@@ -15,7 +15,7 @@ xcodegen generate
 open Transfuse.xcodeproj
 ```
 
-CI (`.github/workflows/ios.yml`) generates the project and builds for the iOS Simulator on `macos-26` on every push that touches `ios/` or `server/`. It then starts a real Transfuse Server with recordings (`scripts/server-fixture.sh`) and runs `TransfuseTests` against it. The tests cover sign-in, scheduling with tuner conflicts, series, the live event stream, exports, and loading a recording's HLS in AVFoundation.
+CI (`.github/workflows/ios.yml`) generates the project and builds for the iOS Simulator on `macos-26` on every push that touches `ios/`. It then starts a real Diffuse server with recordings (`scripts/server-fixture.sh`) and runs `TransfuseTests` against it. The tests cover sign-in, scheduling with tuner conflicts, series, the live event stream, exports, and loading a recording's HLS in AVFoundation.
 
 ## Screens
 
@@ -36,11 +36,11 @@ Every screen in the design (turns 1a–19a) is built for iPhone and iPad:
 | Books | Reading Now / Discover / Collections / Finished (3a/4a), reader (2a) | Books (iPad) · Library › Books (iPhone) |
 | Search | All media, plus search by lyric (9a) | Search › Lyrics scope |
 | Remote | iPhone remote for Apple TV: Live TV (keypad, favourites) and Movie (scrubber) modes with feature panels (14a–16a) | Live › menu › Remote (iPhone) |
-| Settings | Hub, Sources & Integrations (4a), Appearance: themes + accent colour with live Retromodern preview (11a/12a), Devices & Battery (12a), Transfuse Server connection | Avatar (top right) |
+| Settings | Hub, Sources & Integrations (4a), Appearance: themes + accent colour with live Retromodern preview (11a/12a), Devices & Battery (12a), Diffuse connection | Avatar (top right) |
 
 Design adaptations: the design's indigo accent is Zedtel teal (or the chosen accent), Time Warp's purple is Zedtel gold, and the Retromodern oval carries the Zedtel wordmark instead of a third-party satellite logo.
 
-Content is placeholder data from the prototype (`Models/MockData*.swift`), and artwork uses the design's striped placeholders. The DVR and Live TV are real once a Transfuse Server is connected, and the Library and Home are real once Jellyfin is connected.
+Content is placeholder data from the prototype (`Models/MockData*.swift`), and artwork uses the design's striped placeholders. The DVR and Live TV are real once a Diffuse server is connected, and the Library and Home are real once Jellyfin is connected.
 
 ## Jellyfin
 
@@ -85,13 +85,13 @@ A station's name comes from its playlist when you leave it empty. When the strea
 
 Now Playing switches to a live layout: no scrubber, shuffle or skip.
 
-Each station can be routed through a Transfuse Server VPN exit. The playlist is then read through the exit too. A routed station refuses to play when the exit isn't available, rather than playing directly.
+Each station can be routed through a Diffuse server VPN exit. The playlist is then read through the exit too. A routed station refuses to play when the exit isn't available, rather than playing directly.
 
 ## VPN exits (per stream)
 
-A Transfuse Server can send individual streams through VPN locations: WireGuard configs, or SOCKS5/HTTP proxies such as a Gluetun container running OpenVPN. Several countries can be in use at once. See `server/README.md`.
+A Diffuse server can send individual streams through VPN locations: WireGuard configs, or SOCKS5/HTTP proxies such as a Gluetun container running OpenVPN. Several countries can be in use at once. See the [Diffuse README](https://github.com/Zedtel-Software/Diffuse#readme).
 
-- **Settings › Transfuse Server › VPN Exits:** lists the server's exits. **Check** shows where each one comes out (address, country, latency). **Add** takes a WireGuard `.conf` (pasted, or imported from Files) or a proxy address. The private key stays on the server.
+- **Settings › Diffuse › VPN Exits:** lists the server's exits. **Check** shows where each one comes out (address, country, latency). **Add** takes a WireGuard `.conf` (pasted, or imported from Files) or a proxy address. The private key stays on the server.
 - **Live TV channels:** each channel's info page has **Route via**. The server applies it to live TV and recordings.
 - **Radio:** **Route via** is in each station's editor and context menu.
 - **Podcasts:** a followed show's page has **Route via**. The feed refresh and episode audio go through the server's relay.
@@ -148,9 +148,9 @@ What each one does:
 
 `Checks/` is a Swift package that compiles the app's networking and model code (symlinks into `Transfuse/`) and tests it with a Linux or macOS toolchain. That includes integration tests against a real Jellyfin (`scripts/jellyfin-fixture.sh`). See `Checks/README.md`.
 
-## Transfuse Server (DVR)
+## Diffuse (DVR)
 
-Connect under **Settings › Sources & Integrations › Transfuse Server** (or **DVR › ⋯ › Transfuse Server**). Servers on the same network are listed under **On Your Network** (Bonjour; the app asks for Local Network access). Tap one, or enter the address, such as `nas.local` or `192.168.1.20` (port 8000 is assumed), plus the password if the server has one. If the server's address changes later, the app finds it again by its id. Away from home, the app switches to the server's public address (`PUBLIC_URL`, or one entered under **Away From Home**) and comes back to the local address when you're home again; it checks again whenever the network changes. Under **Notifications** you can choose alerts for recordings that start, finish or fail. They come from the server through Apple's push service, so the server needs an APNs key or a push relay (see `server/README.md`). Tapping a "Recorded" alert plays the recording. The address is saved, and the session token is kept in the Keychain. Until a server is connected, the DVR screens show the design's demo content with a "Connect your server" note.
+Connect under **Settings › Sources & Integrations › Diffuse** (or **DVR › ⋯ › Diffuse**). Servers on the same network are listed under **On Your Network** (Bonjour; the app asks for Local Network access). Tap one, or enter the address, such as `nas.local` or `192.168.1.20` (port 8000 is assumed), plus the password if the server has one. If the server's address changes later, the app finds it again by its id. Away from home, the app switches to the server's public address (`PUBLIC_URL`, or one entered under **Away From Home**) and comes back to the local address when you're home again; it checks again whenever the network changes. Under **Notifications** you can choose alerts for recordings that start, finish or fail. They come from the server through Apple's push service, so the server needs an APNs key or a push relay (see the [Diffuse README](https://github.com/Zedtel-Software/Diffuse#readme)). Tapping a "Recorded" alert plays the recording. The address is saved, and the session token is kept in the Keychain. Until a server is connected, the DVR screens show the design's demo content with a "Connect your server" note.
 
 When connected:
 
@@ -178,10 +178,10 @@ Transfuse/
   App/            entry point, root tab shell, AppModel (tabs, player, sleep timer)
   DesignSystem/   Palette (Zedtel tokens → roles), Typography, Brand (marks), Components
   Models/         value types + MockData
-  Services/       Transfuse Server (ServerAPI, ServerConnection) and Jellyfin (JellyfinAPI, JellyfinConnection) clients
+  Services/       Diffuse (ServerAPI, ServerConnection) and Jellyfin (JellyfinAPI, JellyfinConnection) clients
   Features/       Home, Library, Live, Audio, Books, Search, Player, DVR, Settings
   Resources/      Fonts, Assets.xcassets
 TransfuseTests/   API decoding + integration tests against a live server
 Checks/           Swift package: networking/model checks on Linux or macOS
-scripts/          screenshots, simulator picker, Transfuse Server and Jellyfin fixtures
+scripts/          screenshots, simulator picker, Diffuse and Jellyfin fixtures
 ```

@@ -12,7 +12,7 @@ struct WebRadioStation: Codable, Hashable, Identifiable, Sendable {
     var streamURL: URL
     var genre: String = ""
     var artwork: URL? = nil
-    /// VPN exit on the Transfuse Server to listen through (nil = directly).
+    /// VPN exit on the Diffuse server to listen through (nil = directly).
     var exit: String? = nil
     var addedAt: Date = Date()
 }
@@ -26,7 +26,7 @@ enum RadioError: LocalizedError, Equatable {
         switch self {
         case .notALink: "That isn't a stream link. Paste the station's http(s) stream, .pls or .m3u address."
         case .emptyPlaylist: "The playlist has no stream in it."
-        case .exitUnavailable: "This station is set to play through a VPN exit, but the Transfuse Server isn't connected or no longer has that exit."
+        case .exitUnavailable: "This station is set to play through a VPN exit, but the Diffuse server isn't connected or no longer has that exit."
         }
     }
 }

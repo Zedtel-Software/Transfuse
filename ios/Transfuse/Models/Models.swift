@@ -51,7 +51,7 @@ struct Programme: Identifiable, Hashable {
     /// Relative width in the EPG grid (design's `w`).
     var weight: Double
     var isLive = false
-    /// From a Transfuse Server guide.
+    /// From a Diffuse server guide.
     var serverID: String? = nil
     var start: Date? = nil
     var stop: Date? = nil
@@ -69,7 +69,7 @@ struct Channel: Identifiable, Hashable {
     /// Fraction of the current programme already aired.
     var progress: Double
     var remaining: String
-    /// Set for channels on a connected Transfuse Server.
+    /// Set for channels on a connected Diffuse.
     var serverID: String? = nil
     var logo: URL? = nil
 
@@ -174,11 +174,11 @@ struct PlayableVideo: Identifiable, Hashable {
     var segments: [SkipSegment] = []
     /// Live only: wall-clock start of the programme ("8:00") for Time Warp.
     var programmeStart: String? = nil
-    /// A real stream (Transfuse Server HLS). `nil` shows the design's placeholder video.
+    /// A real stream (Diffuse HLS). `nil` shows the design's placeholder video.
     var url: URL? = nil
     /// Still recording: the timeline keeps growing.
     var isGrowing = false
-    /// Live TV through a Transfuse Server: the player keeps the session alive and leaves it on close.
+    /// Live TV through a Diffuse server: the player keeps the session alive and leaves it on close.
     var liveSession: ServerLiveSession? = nil
     /// From Jellyfin: the player reports start, progress and stop so Continue Watching stays current.
     var jellyfin: JellyfinStream? = nil

@@ -13,7 +13,7 @@ enum DebugLaunch {
 
     static let tabs: [String: AppTab] = ["home": .home, "library": .library, "live": .live, "audio": .audio, "books": .books, "search": .search]
 
-    /// `-TFServer <url> [-TFServerPassword <password>]` connects to a Transfuse Server (CI runs one).
+    /// `-TFServer <url> [-TFServerPassword <password>]` connects to a Diffuse server (CI runs one).
     static func value(after flag: String) -> String? {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: flag), index + 1 < args.count else { return nil }
@@ -85,7 +85,7 @@ struct DebugScreenView: View {
         case "appearance": stack { AppearanceView() }
         case "devices": stack { DevicesView() }
         case "manage-profiles": stack { ManageProfilesView() }
-        // With -TFServer (CI's Transfuse Server fixture):
+        // With -TFServer (CI's Diffuse fixture):
         case "server": ServerConnectView()
         case "export-server": WithServerRecording { DVRExportSheet(recording: Recording($0)) }
         case "player-server":
@@ -195,7 +195,7 @@ private struct WithServerRecording<Content: View>: View {
         if let recording = model.server.library.first(where: \.isFinished) {
             content(recording)
         } else {
-            ProgressView("Connecting to Transfuse Server…")
+            ProgressView("Connecting to Diffuse…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Palette.background)
         }

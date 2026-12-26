@@ -40,7 +40,8 @@ struct ZedtelLogo: View {
                     Circle()
                         .fill(accent)
                         .frame(width: max(2, fontSize / 6), height: max(2, fontSize / 6))
-                        .offset(x: fontSize / 12, y: -fontSize / 10)
+                        // 0.178 em is the middle of the stem of the "t" in Montserrat 800.
+                        .offset(x: fontSize * 0.178 - max(2, fontSize / 6) / 2, y: -fontSize / 10)
                 }
             Text("el").foregroundStyle(color)
         }

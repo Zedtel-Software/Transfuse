@@ -1,5 +1,5 @@
 // swift-tools-version:5.9
-// Compiles and tests the app's Foundation-only networking code (Transfuse Server, Jellyfin, …) with
+// Compiles and tests the app's Foundation-only networking code (Diffuse, Jellyfin, …) with
 // a Linux or macOS Swift toolchain — no Xcode or Simulator needed. Sources are symlinks into
 // ../Transfuse/Services, so this checks the exact files the app builds.
 //   docker run --rm -v "$PWD/..:/w" -w /w/ios/Checks --network host swift:6.2 swift test

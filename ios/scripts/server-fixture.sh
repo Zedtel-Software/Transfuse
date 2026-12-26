@@ -1,5 +1,5 @@
 #!/bin/bash
-# Starts a Transfuse Server (../server) with real recordings, for the app's integration tests and
+# Starts Diffuse (its latest release) with real recordings, for the app's integration tests and
 # live-data screenshots in CI. Leaves it running on http://127.0.0.1:8000 (password ci-secret).
 #   - a live test channel (ffmpeg testsrc2 → HLS on :8765), imported as four channels, two tuners
 #   - an XMLTV guide for them from an hour ago to nine hours ahead
@@ -7,12 +7,19 @@
 # Usage: scripts/server-fixture.sh <work dir>
 set -euo pipefail
 WORK="$1"
-REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 PASSWORD=ci-secret
 mkdir -p "$WORK/src"
 
 command -v ffmpeg >/dev/null || brew install ffmpeg
-(cd "$REPO/server" && CGO_ENABLED=0 go build -o "$WORK/transfuse-server" ./cmd/transfuse-server)
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) asset=diffuse-darwin-arm64 ;;
+  Linux-x86_64) asset=diffuse-linux-amd64 ;;
+  Linux-aarch64) asset=diffuse-linux-arm64 ;;
+  *) echo "no Diffuse build for this machine" >&2; exit 1 ;;
+esac
+release=https://github.com/Zedtel-Software/Diffuse/releases/latest/download
+(cd "$WORK" && curl -fsSLO "$release/$asset" && curl -fsSLO "$release/SHA256SUMS" &&
+  grep " $asset\$" SHA256SUMS | shasum -a 256 -c - && chmod +x "$asset" && mv "$asset" diffuse)
 
 ffmpeg -hide_banner -loglevel error -re \
   -f lavfi -i "testsrc2=size=1280x720:rate=30" -f lavfi -i "sine=frequency=440" \
@@ -22,7 +29,7 @@ echo $! > "$WORK/source.pid"
 (cd "$WORK/src" && exec python3 -m http.server 8765 --bind 127.0.0.1) > "$WORK/http.log" 2>&1 &
 echo $! > "$WORK/http.pid"
 
-"$WORK/transfuse-server" --bind 127.0.0.1 --port 8000 --password "$PASSWORD" --tuners 2 \
+"$WORK/diffuse" --bind 127.0.0.1 --port 8000 --password "$PASSWORD" --tuners 2 \
   --name "Zedtel Media Server" --recordings-dir "$WORK/recordings" --data-dir "$WORK/data" > "$WORK/server.log" 2>&1 &
 echo $! > "$WORK/server.pid"
 

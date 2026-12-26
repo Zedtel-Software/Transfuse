@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// DVR — Recordings (design 5a): storage meter, recordings grid, scheduled list.
-/// Shows the connected Transfuse Server; demo content until one is connected.
+/// Shows the connected Diffuse; demo content until one is connected.
 struct DVRView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -46,7 +46,7 @@ struct DVRView: View {
                     }
                     Button { showsConflict = true } label: { Label("Conflicts & Storage", systemImage: "exclamationmark.triangle") }
                     Button { showsProviders = true } label: { Label("Recording Storage", systemImage: "externaldrive") }
-                    Button { showsServer = true } label: { Label("Transfuse Server", systemImage: "server.rack") }
+                    Button { showsServer = true } label: { Label("Diffuse", systemImage: "server.rack") }
                 } label: { Image(systemName: "ellipsis.circle") }
                     .accessibilityLabel("DVR options")
             }

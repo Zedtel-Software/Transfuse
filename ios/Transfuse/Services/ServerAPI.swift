@@ -3,7 +3,7 @@ import Foundation
 import FoundationNetworking // Linux (ios/Checks); part of Foundation on Apple platforms
 #endif
 
-// Client for Transfuse Server (server/ in this repo). JSON under /api/v1; see server/README.md.
+// Client for Diffuse (github.com/Zedtel-Software/Diffuse). JSON under /api/v1; see its README.
 
 // MARK: - Models
 

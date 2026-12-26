@@ -2,7 +2,7 @@ import Foundation
 import Network
 import Observation
 
-/// Finds Transfuse Servers on the local network (Bonjour `_transfuse._tcp`, advertised by the
+/// Finds Diffuse servers on the local network (Bonjour `_transfuse._tcp`, advertised by the
 /// server itself). Each result carries the server's TXT record: its id, version and whether it
 /// needs a password. Needs Local Network access (NSBonjourServices lists the type).
 @MainActor

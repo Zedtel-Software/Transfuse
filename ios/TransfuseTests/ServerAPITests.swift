@@ -63,7 +63,7 @@ final class ServerAPIUnitTests: XCTestCase {
     }
 }
 
-/// Against a running Transfuse Server. CI starts one (ios/scripts/server-fixture.sh) and passes
+/// Against a running Diffuse. CI starts one (ios/scripts/server-fixture.sh) and passes
 /// TEST_RUNNER_TRANSFUSE_TEST_SERVER / TEST_RUNNER_TRANSFUSE_TEST_PASSWORD; otherwise skipped.
 final class ServerIntegrationTests: XCTestCase {
     private var address: String!
@@ -72,7 +72,7 @@ final class ServerIntegrationTests: XCTestCase {
     override func setUpWithError() throws {
         let env = ProcessInfo.processInfo.environment
         guard let server = env["TRANSFUSE_TEST_SERVER"], !server.isEmpty else {
-            throw XCTSkip("Set TRANSFUSE_TEST_SERVER to run against a Transfuse Server")
+            throw XCTSkip("Set TRANSFUSE_TEST_SERVER to run against a Diffuse server")
         }
         address = server
         password = env["TRANSFUSE_TEST_PASSWORD"] ?? ""
@@ -87,7 +87,7 @@ final class ServerIntegrationTests: XCTestCase {
     func testStatusAndSignIn() async throws {
         let anonymous = TransfuseAPI(baseURL: try XCTUnwrap(TransfuseAPI.normalise(address)), token: nil)
         let status = try await anonymous.status()
-        XCTAssertEqual(status.product, "Transfuse Server")
+        XCTAssertEqual(status.product, "Diffuse")
         XCTAssertTrue(status.passwordRequired)
         XCTAssertFalse(status.signedIn)
 

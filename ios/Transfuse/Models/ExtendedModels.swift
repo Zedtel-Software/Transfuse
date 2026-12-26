@@ -12,7 +12,7 @@ struct Recording: Identifiable, Hashable {
     var badge: String
     var hue: Double
     var sizeGB: Double
-    /// Set for recordings on a connected Transfuse Server.
+    /// Set for recordings on a connected Diffuse.
     var serverID: String? = nil
     /// Series or episode artwork (TheTVDB).
     var artwork: URL? = nil

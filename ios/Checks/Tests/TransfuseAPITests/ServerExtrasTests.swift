@@ -16,7 +16,7 @@ final class ServerExtrasUnitTests: XCTestCase {
     }
 }
 
-/// The app's client against a running Transfuse Server:
+/// The app's client against a running Diffuse:
 /// TRANSFUSE_TEST_SERVER=http://127.0.0.1:8124 TRANSFUSE_TEST_PASSWORD=pw
 /// TRANSFUSE_TEST_STORAGE_DIR=/srv/nas (an existing folder on the server's machine).
 final class ServerExtrasIntegrationTests: XCTestCase {

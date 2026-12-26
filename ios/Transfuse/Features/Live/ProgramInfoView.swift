@@ -13,7 +13,7 @@ struct ProgramInfoView: View {
 
     private var title: String { channel.now?.title ?? channel.name }
     private var server: ServerConnection { model.server }
-    /// A channel on the connected Transfuse Server (real guide data, recording on the server).
+    /// A channel on the connected Diffuse (real guide data, recording on the server).
     private var fromServer: Bool { channel.serverID != nil }
     /// The guide programme on now, when the guide has one.
     private var programme: Programme? { channel.now?.serverID != nil ? channel.now : nil }
@@ -60,7 +60,7 @@ struct ProgramInfoView: View {
         .ignoresSafeArea(edges: .top)
         .background(Palette.background.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
-        .alert("Transfuse Server", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+        .alert("Diffuse", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(failure ?? "")

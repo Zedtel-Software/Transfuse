@@ -6,8 +6,9 @@
 
 <p align="center">Live TV, DVR and your own media in one app for iPhone and iPad, by Zedtel.</p>
 
-Transfuse is two pieces: a small **server** you run at home that records live TV, and an **app**
-that brings it together with your Jellyfin library, music, podcasts, radio and books.
+Transfuse is an app for iPhone and iPad. Live TV recording comes from
+[Diffuse](https://github.com/Zedtel-Software/Diffuse), a small server you run at home. The app
+brings it together with your Jellyfin library, music, podcasts, radio and books.
 
 Transfuse includes no channels or content. You bring your own IPTV playlist, guide and libraries.
 
@@ -28,28 +29,16 @@ Transfuse includes no channels or content. You bring your own IPTV playlist, gui
 
 ## Status
 
-Transfuse is in early development. Connect a Transfuse Server or Jellyfin to see your own media:
+Transfuse is in early development. Connect a Diffuse server or Jellyfin to see your own media:
 screens without a connected source show sample content. The app is not on the App Store, so you
 build it yourself.
 
 ## Quick start
 
-### 1. Run the server
+### 1. Run Diffuse
 
-With Docker, which includes ffmpeg, Comskip and rclone:
-
-```sh
-git clone https://github.com/Zedtel-Software/transfuse.git
-cd transfuse/server
-PASSWORD=choose-a-password docker compose up -d
-```
-
-Then open <http://localhost:8000> and add your playlist and guide.
-
-Without Docker, download a binary from [Releases](https://github.com/Zedtel-Software/transfuse/releases)
-(Linux, macOS on Apple silicon, Windows). It needs `ffmpeg` on your `PATH`.
-
-See the [server guide](server/README.md) for settings, remote access, notifications and the API.
+Install [Diffuse](https://github.com/Zedtel-Software/Diffuse#quick-start) for live TV and recording,
+then add your playlist and guide in its web admin. Skip this if you only use Jellyfin and the other sources.
 
 ### 2. Build the app
 
