@@ -11,13 +11,19 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     hero
-                    Rail(title: "Jump Back In", tag: "ACROSS ALL MEDIA", items: MockData.jumpBackIn) { item in
-                        Button { open(item) } label: { FeedCard(item: item) }
-                            .buttonStyle(.plain)
+                    if !inProgress.isEmpty {
+                        Rail(title: "Continue Watching", items: inProgress.map { model.jellyfin.continueItem($0) }) { item in
+                            Button {
+                                if let match = inProgress.first(where: { $0.id == item.jellyfinID }) { model.playJellyfin(match) }
+                            } label: { ContinueCard(item: item) }
+                                .buttonStyle(.plain)
+                        }
                     }
-                    Rail(title: "On Now", items: Array(model.liveChannels.prefix(5))) { channel in
-                        Button { model.watchLive(channel) } label: { LiveCard(channel: channel) }
-                            .buttonStyle(.plain)
+                    if model.usesServerLiveTV {
+                        Rail(title: "On Now", items: Array(model.liveChannels.prefix(5))) { channel in
+                            Button { model.watchLive(channel) } label: { LiveCard(channel: channel) }
+                                .buttonStyle(.plain)
+                        }
                     }
                     if model.jellyfin.isConnected && !model.jellyfin.albums.isEmpty {
                         Rail(title: "From Your Audio", items: model.jellyfin.albums) { album in
@@ -26,13 +32,12 @@ struct HomeView: View {
                             }
                             .buttonStyle(.plain)
                         }
-                    } else {
-                        Rail(title: "From Your Audio", items: MockData.albums) { album in
-                            Button { model.showsAudioPlayer = true } label: { AlbumCard(album: album, size: 104) }
-                                .buttonStyle(.plain)
-                        }
                     }
-                    forYou
+                    if !model.jellyfin.isConnected && !model.usesServerLiveTV {
+                        ContentUnavailableView("Nothing connected yet", systemImage: "play.tv",
+                                               description: Text("Add your Jellyfin or Diffuse server in Settings, under Sources & Integrations."))
+                            .padding(.top, 120)
+                    }
                 }
                 .padding(.bottom, 32)
             }
@@ -42,11 +47,16 @@ struct HomeView: View {
         }
     }
 
+    private var inProgress: [JellyfinItem] {
+        let resume = model.jellyfin.continueWatching
+        return resume + model.jellyfin.nextUp.filter { next in !resume.contains { $0.seriesId != nil && $0.seriesId == next.seriesId } }
+    }
+
     @ViewBuilder private var hero: some View {
         if model.usesJellyfin, let item = model.jellyfin.continueWatching.first ?? model.jellyfin.nextUp.first ?? model.jellyfin.latestMovies.first {
             jellyfinHero(item)
         } else {
-            demoHero
+            Color.clear.frame(height: 60)
         }
     }
 
@@ -87,93 +97,6 @@ struct HomeView: View {
         }
     }
 
-    private var demoHero: some View {
-        let movie = MockData.featured
-        return HeroBackdrop(height: sizeClass == .regular ? 400 : 460) {
-            VStack(alignment: .leading, spacing: 0) {
-                Eyebrow(text: "Continue Watching", color: Palette.highlight, size: 12)
-                    .padding(.bottom, 12)
-                Text(movie.title)
-                    .font(.zHero)
-                    .tracking(-1.2)
-                    .foregroundStyle(Palette.textPrimary)
-                    .padding(.bottom, 12)
-                HStack(spacing: 9) {
-                    Text(String(movie.year)).font(.zed(14, .semibold)).foregroundStyle(Palette.textSecondary)
-                    Text(movie.runtime).font(.zed(13)).foregroundStyle(Palette.textTertiary)
-                    ForEach(movie.formats, id: \.self) { FormatChip(text: $0) }
-                }
-                .padding(.bottom, 14)
-                HStack(spacing: 12) {
-                    Text("1:14").font(.zed(13)).monospacedDigit().foregroundStyle(Palette.textSecondary)
-                    ProgressTrack(value: 0.62, height: 5, glow: true)
-                    Text("44m").font(.zed(13)).monospacedDigit().foregroundStyle(Palette.textSecondary)
-                }
-                .frame(maxWidth: 420)
-                .padding(.bottom, 20)
-                HStack(spacing: 12) {
-                    PrimaryButton(title: "Resume") { model.play(MockData.neonHarvest) }
-                    GlassButton(title: "Details") {}
-                }
-            }
-            .frame(maxWidth: 560, alignment: .leading)
-        }
-    }
-
-    /// Cross-media For You (design 10a).
-    @ViewBuilder private var forYou: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("For You").font(.zed(24, .heavy)).tracking(-0.6).foregroundStyle(Palette.textPrimary)
-            Text("Picks drawn from everything you watch, read & hear").font(.zed(13)).foregroundStyle(Palette.textSecondary)
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Because you watched \(Text(MockData.featured.title).foregroundStyle(Palette.accent))")
-                .font(.zed(16, .bold)).foregroundStyle(Palette.textPrimary)
-                .padding(.horizontal, 20)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(MockData.becauseYouWatched) { movie in
-                        Button { model.play(MockData.neonHarvest) } label: {
-                            VStack(alignment: .leading, spacing: 0) {
-                                ArtPlaceholder(cornerRadius: 11, hue: Double(movie.title.count * 37 % 360)).frame(width: 112, height: 168)
-                                Text(movie.title).font(.zed(13, .semibold)).lineLimit(1).foregroundStyle(Palette.textPrimary).padding(.top, 8)
-                                Text(movie.meta).font(.zed(11)).foregroundStyle(Palette.textTertiary).padding(.top, 1)
-                            }
-                            .frame(width: 112, alignment: .leading)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 20)
-            }
-            .scrollClipDisabled()
-        }
-        Rail(title: "Podcasts you may like", items: MockData.podcastPicks, spacing: 12) { pick in
-            Button { model.showsPodcastPlayer = true } label: { AlbumCard(album: pick, size: 118) }
-                .buttonStyle(.plain)
-        }
-        Rail(title: "Books to read next", items: MockData.storeBooks, spacing: 12) { book in
-            VStack(alignment: .leading, spacing: 0) {
-                ArtPlaceholder(cornerRadius: 9, hue: book.hue).frame(width: 80, height: 120)
-                Text(book.title).font(.zed(11.5, .semibold)).lineLimit(1).foregroundStyle(Palette.textPrimary).padding(.top, 7)
-                Text(book.author).font(.zed(10.5)).foregroundStyle(Palette.textTertiary).padding(.top, 1)
-            }
-            .frame(width: 80, alignment: .leading)
-        }
-    }
-
-    private func open(_ item: FeedItem) {
-        switch item.kind {
-        case .film: model.play(MockData.neonHarvest)
-        case .series: model.play(MockData.coastalLine)
-        case .live: model.watchLive(MockData.channels[2])
-        case .album: model.showsAudioPlayer = true
-        case .podcast: model.showsPodcastPlayer = true
-        case .book: model.readingBook = MockData.books[0]
-        }
-    }
 }
 
 /// Full-width backdrop that fades into the canvas, with content pinned bottom-leading.

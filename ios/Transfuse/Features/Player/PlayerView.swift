@@ -59,6 +59,14 @@ struct PlayerView: View {
                         ProgressView().tint(.white)
                     }
                 }
+                .overlay {
+                    PlayerGestureLayer(isLive: video.isLive,
+                                       onTap: { withAnimation(.easeInOut(duration: 0.2)) { showsChrome.toggle() } },
+                                       onSkip: { delta in
+                                           if !video.isLive { position = min(max(position + delta, 0), duration) }
+                                       },
+                                       onChannel: changeChannel)
+                }
         } else {
             VideoSurface(isLive: video.isLive, fullBleed: fullBleed)
         }
@@ -157,6 +165,16 @@ struct PlayerView: View {
                 tick()
             }
         }
+    }
+
+    /// The next or previous channel in the lineup. The new one opens in a new player.
+    private func changeChannel(_ step: Int) {
+        let channels = model.liveChannels
+        guard let name = video.liveSession?.channelName,
+              let index = channels.firstIndex(where: { $0.name == name }), channels.count > 1 else { return }
+        let next = channels[(index + step + channels.count) % channels.count]
+        withAnimation { skipToast = "Tuning \(next.name)…" }
+        model.watchLive(next)
     }
 
     /// Tells Trakt (when signed in) what's playing: movies and episodes with known ids.
@@ -366,7 +384,6 @@ struct PlayerView: View {
         ZStack {
             surface(fullBleed: true)
                 .ignoresSafeArea()
-                .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { showsChrome.toggle() } }
 
             if showsChrome {
                 VStack(spacing: 0) {
@@ -631,7 +648,7 @@ struct PlayerView: View {
             recordButton
                 .frame(height: 44)
                 .padding(.horizontal, 16)
-                .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
         }
     }
 
@@ -687,9 +704,10 @@ struct PlayerView: View {
                 .font(.system(size: size * 0.32, weight: .bold))
                 .foregroundStyle(.white)
                 .frame(width: size, height: size)
+                .contentShape(Circle())
+                .glassEffect(.regular.interactive(), in: .circle)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(isPlaying ? "Pause" : "Play")
     }
 
@@ -710,7 +728,7 @@ struct PlayerView: View {
             .foregroundStyle(.white)
             .frame(height: 46)
             .padding(.horizontal, 8)
-            .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private var speedMenuLabel: some View {
@@ -752,8 +770,9 @@ struct PlayerView: View {
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(.white)
                 .frame(width: 38, height: 38)
+                .contentShape(Circle())
+                .glassEffect(.regular.interactive(), in: .circle)
         }
-        .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel("More")
     }
 

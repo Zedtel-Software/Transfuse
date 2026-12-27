@@ -339,13 +339,6 @@ extension MockData {
         ("208", "CBC-O", "NHL — COL @ VAN"), ("211", "DISC", "Wildlands"),
     ]
 
-    static let devices: [Device] = [
-        Device(name: "Siri Remote", kindLabel: "Apple TV Remote", kind: .remote, battery: 0.78, charging: false),
-        Device(name: "DualSense", kindLabel: "Game Controller", kind: .controller, battery: 0.92, charging: true),
-        Device(name: "Xbox Wireless", kindLabel: "Game Controller", kind: .controller, battery: 0.34, charging: false),
-        Device(name: "AirPods Pro", kindLabel: "Headphones", kind: .earbuds, battery: 0.61, charging: false),
-        Device(name: "WH-1000XM5", kindLabel: "Headphones", kind: .headphones, battery: 0.15, charging: false),
-    ]
 
     static let profiles: [Profile] = [
         Profile(name: "Alex", role: "Admin", hue: 170, isKid: false, hasPIN: true),

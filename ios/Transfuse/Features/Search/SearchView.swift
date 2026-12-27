@@ -5,6 +5,8 @@ struct SearchView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
     @State private var scope: Scope = .everything
+    @State private var found: [JellyfinItem] = []
+    @State private var searching = false
 
     enum Scope: String, CaseIterable, Identifiable {
         case everything = "All", lyrics = "Lyrics", songs = "Songs", artists = "Artists"
@@ -24,6 +26,8 @@ struct SearchView: View {
                     } header: {
                         Eyebrow(text: "Recent")
                     }
+                } else if model.jellyfin.isConnected {
+                    serverResults
                 } else if scope == .lyrics {
                     lyricResults
                 } else {
@@ -37,8 +41,55 @@ struct SearchView: View {
             .searchScopes($scope) {
                 ForEach(Scope.allCases) { Text($0.rawValue).tag($0) }
             }
+            .navigationDestination(for: JellyfinItem.self) { JellyfinItemDestination(item: $0) }
+            .task(id: query) {
+                guard model.jellyfin.isConnected, !query.isEmpty else { found = []; searching = false; return }
+                searching = true
+                try? await Task.sleep(for: .milliseconds(300)) // debounce typing
+                guard !Task.isCancelled else { return }
+                let items = (try? await model.jellyfin.search(query)) ?? []
+                guard !Task.isCancelled else { return }
+                found = items
+                searching = false
+            }
             .tabChrome()
         }
+    }
+
+    /// Live channels plus what the Jellyfin server finds.
+    @ViewBuilder private var serverResults: some View {
+        let q = query.lowercased()
+        let channels = model.usesServerLiveTV
+            ? model.liveChannels.filter { $0.name.lowercased().contains(q) || ($0.now?.title.lowercased().contains(q) ?? false) }
+            : []
+        if !channels.isEmpty {
+            Section { ForEach(channels) { channel in
+                Button { model.watchLive(channel) } label: { ChannelRow(channel: channel) }.buttonStyle(.plain)
+            } } header: { Eyebrow(text: "Live") }
+        }
+        if !found.isEmpty {
+            Section { ForEach(found) { item in
+                if item.type == "Series" {
+                    NavigationLink(value: item) { itemRow(item) }
+                } else if item.type == "MusicAlbum" {
+                    NavigationLink { JellyfinAlbumView(album: item) } label: { itemRow(item) }
+                } else {
+                    Button {
+                        if item.type == "Audio" { model.playJellyfinTracks([item]) } else { model.playJellyfin(item) }
+                    } label: { itemRow(item) }.buttonStyle(.plain)
+                }
+            } } header: { Eyebrow(text: "Library") }
+        }
+        if searching {
+            ProgressView().frame(maxWidth: .infinity)
+        } else if channels.isEmpty && found.isEmpty {
+            ContentUnavailableView.search(text: query)
+        }
+    }
+
+    private func itemRow(_ item: JellyfinItem) -> some View {
+        let chips: [String: String] = ["Movie": "FILM", "Series": "SHOW", "Episode": "EPISODE", "MusicAlbum": "ALBUM", "Audio": "SONG"]
+        return resultRow(title: item.name, subtitle: item.seriesName ?? "", chip: chips[item.type] ?? "ITEM")
     }
 
     @ViewBuilder private var results: some View {

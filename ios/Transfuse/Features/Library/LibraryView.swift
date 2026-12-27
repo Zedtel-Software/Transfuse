@@ -17,16 +17,10 @@ struct LibraryView: View {
                     if model.usesJellyfin {
                         jellyfinContent
                     } else {
-                        hero
                         if sizeClass == .compact { shelves }
-                        Rail(title: "Movies", items: MockData.movies, spacing: 16) { movie in
-                            Button { model.play(MockData.neonHarvest) } label: { PosterCard(movie: movie) }
-                                .buttonStyle(.plain)
-                        }
-                        Rail(title: "Continue Watching", items: MockData.continueWatching, spacing: 16) { item in
-                            Button { model.play(MockData.neonHarvest) } label: { ContinueCard(item: item) }
-                                .buttonStyle(.plain)
-                        }
+                        ContentUnavailableView("No library yet", systemImage: "film.stack",
+                                               description: Text("Connect Jellyfin in Settings, under Sources & Integrations."))
+                            .padding(.top, 120)
                     }
                 }
                 .padding(.bottom, 32)
@@ -200,27 +194,6 @@ struct LibraryView: View {
     private func toggleFavorite(_ item: JellyfinItem) {
         Task {
             do { try await jellyfin.toggleFavorite(item) } catch { model.playbackError = error.localizedDescription }
-        }
-    }
-
-    private var hero: some View {
-        let movie = MockData.featured
-        return HeroBackdrop(height: sizeClass == .regular ? 360 : 420) {
-            VStack(alignment: .leading, spacing: 0) {
-                Eyebrow(text: "Featured Film", color: Palette.highlight).padding(.bottom, 12)
-                Text(movie.title).font(.zHero).tracking(-1.2).foregroundStyle(Palette.textPrimary).padding(.bottom, 14)
-                HStack(spacing: 9) {
-                    Text(String(movie.year)).font(.zed(14, .semibold)).foregroundStyle(Palette.textSecondary)
-                    Text(movie.runtime).font(.zed(13)).foregroundStyle(Palette.textTertiary)
-                    ForEach(movie.formats, id: \.self) { FormatChip(text: $0) }
-                }
-                .padding(.bottom, 16)
-                HStack(spacing: 11) {
-                    PrimaryButton(title: "Play") { model.play(MockData.neonHarvest) }
-                    GlassButton(title: "My List", systemImage: "plus") {}
-                }
-            }
-            .frame(maxWidth: 440, alignment: .leading)
         }
     }
 

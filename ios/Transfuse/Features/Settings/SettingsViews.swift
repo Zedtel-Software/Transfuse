@@ -1,4 +1,6 @@
+import GameController
 import SwiftUI
+import UIKit
 
 /// Settings hub: every settings screen from the design in one place.
 struct SettingsView: View {
@@ -327,14 +329,15 @@ private struct RetroPreview: View {
 /// Devices & Battery (design 12a): remotes, controllers and headphones.
 struct DevicesView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var devices: [Device] = []
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Remotes, controllers & headphones paired with this device.")
+                Text("This device and connected game controllers.")
                     .font(.zed(14)).foregroundStyle(Palette.textSecondary)
                     .padding(.bottom, 6)
-                ForEach(MockData.devices) { device in
+                ForEach(devices) { device in
                     HStack(spacing: 18) {
                         Image(systemName: icon(device.kind))
                             .font(.system(size: 22))
@@ -368,7 +371,7 @@ struct DevicesView: View {
                 }
                 HStack(alignment: .top, spacing: 13) {
                     Image(systemName: "info.circle").foregroundStyle(Palette.textSecondary)
-                    Text("You'll get a notification when a device drops below 20%. Low devices are flagged in red above.")
+                    Text("iOS doesn't let apps read the battery of headphones or remotes. Low devices are flagged in red.")
                         .font(.zed(13.5)).foregroundStyle(Palette.textSecondary)
                 }
                 .padding(.horizontal, 18).padding(.vertical, 15)
@@ -381,10 +384,34 @@ struct DevicesView: View {
         }
         .background(Palette.background.ignoresSafeArea())
         .navigationTitle("Devices & Battery")
+        .task {
+            UIDevice.current.isBatteryMonitoringEnabled = true
+            while !Task.isCancelled {
+                devices = Self.connected()
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    /// What iOS can report: this device and game controllers that have a battery.
+    private static func connected() -> [Device] {
+        var found: [Device] = []
+        let own = UIDevice.current
+        if own.batteryLevel >= 0 {
+            found.append(Device(name: own.name, kindLabel: own.model, kind: .device, battery: Double(own.batteryLevel),
+                                charging: own.batteryState == .charging || own.batteryState == .full))
+        }
+        for controller in GCController.controllers() {
+            guard let battery = controller.battery else { continue }
+            found.append(Device(name: controller.vendorName ?? "Controller", kindLabel: "Game Controller", kind: .controller,
+                                battery: Double(battery.batteryLevel), charging: battery.batteryState == .charging))
+        }
+        return found
     }
 
     private func icon(_ kind: Device.Kind) -> String {
         switch kind {
+        case .device: "ipad"
         case .remote: "appletvremote.gen4"
         case .controller: "gamecontroller"
         case .earbuds: "airpodspro"

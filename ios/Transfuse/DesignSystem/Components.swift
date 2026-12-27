@@ -233,9 +233,11 @@ struct GlassCircleButton: View {
             Image(systemName: systemImage)
                 .font(.system(size: size * 0.4, weight: .semibold))
                 .frame(width: size, height: size)
+                // Inside the button: glass put around it can swallow the tap.
+                .contentShape(Circle())
+                .glassEffect(.regular.interactive(), in: .circle)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
         .accessibilityLabel(label)
     }
 }

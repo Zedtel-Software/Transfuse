@@ -209,7 +209,7 @@ struct OnlineSubtitle: Identifiable, Hashable {
 }
 
 struct Device: Identifiable, Hashable {
-    enum Kind { case remote, controller, earbuds, headphones }
+    enum Kind { case device, remote, controller, earbuds, headphones }
     let id = UUID()
     var name: String
     var kindLabel: String

@@ -505,6 +505,21 @@ struct TransfuseAPI: Sendable {
         return try await get("/guide", query: query)
     }
 
+    /// Replaces the server's M3U channels with this playlist. Returns how many it read.
+    func importChannels(playlist: Data) async throws -> Int {
+        var upload = self.request("POST", "/channels/import", body: playlist, timeout: 120)
+        upload.setValue("audio/x-mpegurl", forHTTPHeaderField: "Content-Type")
+        struct Result: Decodable { var imported: Int }
+        return try JSONDecoder.transfuse.decode(Result.self, from: await send(upload)).imported
+    }
+
+    /// The same, with the server fetching the playlist from an address.
+    func importChannels(from url: String) async throws -> Int {
+        let upload = self.request("POST", "/channels/import", body: try JSONEncoder.transfuse.encode(["url": url]), timeout: 120)
+        struct Result: Decodable { var imported: Int }
+        return try JSONDecoder.transfuse.decode(Result.self, from: await send(upload)).imported
+    }
+
     /// Joins or starts the channel's live session. Answers once video is ready (can take seconds).
     func watchLive(channelID: String) async throws -> ServerLiveSession {
         var tune = self.request("POST", "/live", body: try JSONEncoder.transfuse.encode(["channelId": channelID]))

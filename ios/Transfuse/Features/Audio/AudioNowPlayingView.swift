@@ -34,8 +34,9 @@ struct AudioNowPlayingView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold)).frame(width: 36, height: 36)
+                        .contentShape(Circle())
+                        .glassEffect(.regular.interactive(), in: .circle)
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("More")
             }
             .padding(.top, 12)

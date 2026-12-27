@@ -11,6 +11,10 @@ struct SourcesView: View {
     @Environment(AppModel.self) private var model
     @State private var groups = MockData.integrationGroups
     @State private var importing: Integration?
+    @State private var importMessage: String?
+    @State private var playlistRow: Integration?
+    @State private var asksForAddress = false
+    @State private var address = ""
     @State private var showsServer = false
     @State private var showsJellyfin = false
     @State private var showsCalibre = false
@@ -78,10 +82,79 @@ struct SourcesView: View {
                 allowedContentTypes: allowedTypes
             ) { result in
                 if case .success(let url) = result, let id = importing?.id {
-                    markConnected(id, detail: url.lastPathComponent)
+                    importPlaylist(url, row: id)
                 }
                 importing = nil
             }
+            .confirmationDialog("Import M3U Playlist",
+                                isPresented: Binding(get: { playlistRow != nil && !asksForAddress }, set: { if !$0 && !asksForAddress { playlistRow = nil } }),
+                                titleVisibility: .visible) {
+                Button("Choose a File") {
+                    importing = playlistRow
+                    playlistRow = nil
+                }
+                Button("Enter a URL") { asksForAddress = true }
+            }
+            .alert("Playlist URL", isPresented: $asksForAddress) {
+                TextField("http://…", text: $address)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("Import") {
+                    if let row = playlistRow?.id { importPlaylist(address: address, row: row) }
+                    playlistRow = nil
+                }
+                Button("Cancel", role: .cancel) { playlistRow = nil }
+            }
+            .alert("M3U Playlist", isPresented: Binding(get: { importMessage != nil }, set: { if !$0 { importMessage = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(importMessage ?? "")
+            }
+    }
+
+    private func importPlaylist(address: String, row: Integration.ID) {
+        guard model.server.isConnected, let api = model.server.api else {
+            importMessage = "Connect your Diffuse server first. It keeps the channels."
+            return
+        }
+        let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            do {
+                let count = try await api.importChannels(from: address)
+                await model.server.refresh()
+                markConnected(row, detail: "From a URL · \(count) channels")
+                importMessage = "Imported \(count) channels."
+            } catch {
+                importMessage = "Couldn't import that address. \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Sends the chosen playlist to the Diffuse server, which is where channels live.
+    private func importPlaylist(_ url: URL, row: Integration.ID) {
+        guard model.server.isConnected, let api = model.server.api else {
+            importMessage = "Connect your Diffuse server first. It keeps the channels."
+            return
+        }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let playlist = try? Data(contentsOf: url) else {
+            importMessage = "Couldn't read \(url.lastPathComponent)."
+            return
+        }
+        let name = url.lastPathComponent
+        importMessage = nil
+        Task {
+            do {
+                let count = try await api.importChannels(playlist: playlist)
+                await model.server.refresh()
+                markConnected(row, detail: "\(name) · \(count) channels")
+                importMessage = "Imported \(count) channels from \(name)."
+            } catch {
+                importMessage = "Couldn't import \(name). \(error.localizedDescription)"
+            }
+        }
     }
 
     private var allowedTypes: [UTType] {
@@ -90,6 +163,7 @@ struct SourcesView: View {
     }
 
     private static let serverRow = "Diffuse"
+    private static let playlistRowName = "Import M3U Playlist"
 
     private static let jellyfinRow = "Jellyfin"
     private static let calibreRow = "Calibre"
@@ -269,6 +343,8 @@ struct SourcesView: View {
         case Self.tvdbRow: showsTVDB = true; return
         case Self.openSubtitlesRow: showsOpenSubtitles = true; return
         case Self.keysRow: showsKeys = true; return
+        // Stays tappable once imported, to import again.
+        case Self.playlistRowName: playlistRow = row; return
         default: break
         }
         switch row.action {

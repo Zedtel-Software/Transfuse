@@ -87,8 +87,8 @@ struct DVRView: View {
     @ViewBuilder private var meter: some View {
         if live, let storage = server.activeStorage, storage.totalBytes > 0 {
             StorageMeter(used: DVRFormat.gigabytes(storage.totalBytes - storage.freeBytes), total: DVRFormat.gigabytes(storage.totalBytes))
-        } else {
-            StorageMeter(used: 128, total: 256)
+        } else if let device = DeviceStorage.current {
+            StorageMeter(used: device.used, total: device.total)
         }
     }
 
@@ -297,6 +297,20 @@ struct DVRView: View {
                 .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 1) }
                 .accessibilityElement(children: .combine)
             }
+    }
+}
+
+/// This device's own storage, in the decimal gigabytes Apple sells it by.
+struct DeviceStorage {
+    var used: Double
+    var total: Double
+
+    static var current: DeviceStorage? {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        guard let values = try? home.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey]),
+              let total = values.volumeTotalCapacity, total > 0,
+              let free = values.volumeAvailableCapacityForImportantUsage else { return nil }
+        return DeviceStorage(used: max(Double(total) - Double(free), 0) / 1e9, total: Double(total) / 1e9)
     }
 }
 

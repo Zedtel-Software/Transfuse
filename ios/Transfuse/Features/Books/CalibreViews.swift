@@ -122,7 +122,7 @@ struct OPDSBookCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            BookArtwork(remote: entry.thumbnail ?? entry.cover, title: entry.title)
+            BookArtwork(remote: entry.cover ?? entry.thumbnail, title: entry.title)
                 .shadow(color: .black.opacity(0.25), radius: 15, y: 12)
                 .overlay(alignment: .topTrailing) {
                     if model.downloadingBooks.contains(entry.id) {
