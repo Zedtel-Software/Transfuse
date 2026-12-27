@@ -208,7 +208,8 @@ final class ServerIntegrationTests: XCTestCase {
             played = player.currentTime().seconds
         }
         XCTAssertGreaterThan(played, 1.5, "AVPlayer plays the live session")
-        XCTAssertEqual(item.status, .readyToPlay)
+        XCTAssertEqual(item.status, .readyToPlay, "player error: \(String(describing: item.error)); log: "
+                       + (item.errorLog()?.events.map { "\($0.errorStatusCode) \($0.errorDomain) \($0.errorComment ?? "")" }.joined(separator: "; ") ?? "empty"))
         XCTAssertGreaterThan(item.presentationSize.width, 0, "video frames")
         player.pause()
 

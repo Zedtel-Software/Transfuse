@@ -41,3 +41,5 @@ workflows:
     artifacts:
       - ios/build.log
       - ios/test.log
+      - /tmp/diffuse-fixture/server.log
+      - /tmp/diffuse-fixture/source.log
