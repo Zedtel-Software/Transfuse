@@ -540,7 +540,7 @@ final class JellyfinConnection {
     // MARK: Playback
 
     /// Resolves a stream and resumes where the user left off (unless `fromStart`).
-    func playable(_ item: JellyfinItem, fromStart: Bool = false) async throws -> PlayableVideo {
+    func playable(_ item: JellyfinItem, fromStart: Bool = false, at: TimeInterval? = nil) async throws -> PlayableVideo {
         guard let api else { throw ServerError(status: 0, message: "Not signed in to Jellyfin.") }
         let stream = try await api.stream(for: item)
         // Segments and the next episode are optional extras: failures don't block playback.
@@ -562,7 +562,7 @@ final class JellyfinConnection {
         }
         // The server's current position, not the one in a list loaded earlier.
         let latest = details?.userData != nil ? details! : item
-        let resume = fromStart || latest.isPlayed ? 0 : latest.resumePosition
+        let resume = at ?? (fromStart || latest.isPlayed ? 0 : latest.resumePosition)
         return PlayableVideo(title: item.name, subtitle: subtitle, duration: runtime, position: resume,
                              chapterMarks: chapters.map(\.fraction).filter { $0 > 0 }, chapters: chapters, trickplay: trickplay,
                              upNext: upNext.map { [$0.episodeLabel, $0.name].compactMap { $0 }.joined(separator: " · ") },
@@ -581,6 +581,12 @@ final class JellyfinConnection {
         }
         guard segment.end > segment.start else { return nil }
         return SkipSegment(kind: kind, start: min(segment.start / runtime, 1), end: min(segment.end / runtime, 1))
+    }
+
+    /// An item by id, playing from `time`.
+    func playable(id: String, at time: TimeInterval) async throws -> PlayableVideo {
+        guard let api else { throw ServerError(status: 0, message: "Not signed in to Jellyfin.") }
+        return try await playable(api.item(id), at: time)
     }
 
     /// The next episode, ready to play (Up Next).

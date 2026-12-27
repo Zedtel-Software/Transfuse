@@ -17,6 +17,12 @@ extension ServerConnection {
         rebuildLineup(now: now)
     }
 
+    /// Empty without a server, or when it has no quote search.
+    func quotes(_ term: String) async -> [ServerQuote] {
+        guard let api else { return [] }
+        return (try? await api.quotes(term)) ?? []
+    }
+
     /// Keeps the lineup's progress current; reloads the guide every 15 minutes. Run from a `.task`.
     func keepGuideFresh() async {
         while !Task.isCancelled {

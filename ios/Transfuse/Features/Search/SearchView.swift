@@ -8,6 +8,8 @@ struct SearchView: View {
     @State private var found = Found()
     @State private var members: [MusicBrainz.Member] = []
     @State private var searching = false
+    @State private var quotes: [PinePodsAPI.QuoteHit] = []
+    @State private var lines: [ServerQuote] = []
     @AppStorage("recentSearches") private var recent = ""
 
     /// Alphabetical.
@@ -59,6 +61,8 @@ struct SearchView: View {
             .navigationDestination(for: JellyfinItem.self) { JellyfinItemDestination(item: $0) }
             .task(id: query) { await searchLibrary() }
             .task(id: scope == .music ? query : "") { await searchMembers() }
+            .task(id: shows(.podcasts) ? query : "") { await searchQuotes() }
+            .task(id: shows(.video) ? query : "") { await searchLines() }
             .tabChrome()
         }
     }
@@ -84,6 +88,27 @@ struct SearchView: View {
         guard !Task.isCancelled else { return }
         found = result
         searching = false
+    }
+
+    private func searchQuotes() async {
+        quotes = []
+        guard shows(.podcasts), query.count > 2, model.pinepods.isConfigured else { return }
+        try? await Task.sleep(for: .milliseconds(500))
+        guard !Task.isCancelled else { return }
+        let result = (try? await model.pinepods.quotes(query)) ?? []
+        guard !Task.isCancelled else { return }
+        quotes = result
+    }
+
+    /// Film and TV quotes, from a Diffuse server.
+    private func searchLines() async {
+        lines = []
+        guard shows(.video), query.count > 2, model.server.isConnected, model.jellyfin.isConnected else { return }
+        try? await Task.sleep(for: .milliseconds(500))
+        guard !Task.isCancelled else { return }
+        let result = await model.server.quotes(query)
+        guard !Task.isCancelled else { return }
+        lines = result
     }
 
     /// Only under Music: it asks musicbrainz.org.
@@ -129,6 +154,8 @@ struct SearchView: View {
     private var hasResults: Bool {
         if !channelMatches.isEmpty || !bookMatches.isEmpty { return true }
         if !podcastMatches.isEmpty || !episodeMatches.isEmpty { return true }
+        if shows(.podcasts) && !quotes.isEmpty { return true }
+        if shows(.video) && !lines.isEmpty { return true }
         if scope == .all { return !found.isEmpty }
         if scope == .video { return [found.actors, found.episodes, found.films, found.shows].contains { !$0.isEmpty } }
         if scope == .music { return !members.isEmpty || [found.albums, found.artists, found.songs].contains { !$0.isEmpty } }
@@ -153,6 +180,13 @@ struct SearchView: View {
                 Button { remember(query); model.watchLive(channel) } label: { ChannelRow(channel: channel) }.buttonStyle(.plain)
             } } header: { Eyebrow(text: "Live TV") }
         }
+        if shows(.video) && !lines.isEmpty {
+            Section { ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                Button { remember(query); model.playQuote(line) } label: {
+                    resultRow(title: line.text, subtitle: [line.show, line.title].compactMap { $0 }.joined(separator: " · "), chip: line.start.clock)
+                }.buttonStyle(.plain)
+            } } header: { Eyebrow(text: "Quotes") }
+        }
         if shows(.video) { library("Shows", found.shows) }
         if shows(.music) {
             library("Albums", found.albums)
@@ -172,6 +206,17 @@ struct SearchView: View {
                     resultRow(title: episode.title, subtitle: "", chip: "EPISODE")
                 }.buttonStyle(.plain)
             } } header: { Eyebrow(text: "Podcast Episodes") }
+        }
+        if shows(.podcasts) && !quotes.isEmpty {
+            ForEach(Array(quotes.enumerated()), id: \.offset) { _, hit in
+                Section {
+                    ForEach(Array(hit.moments.prefix(3).enumerated()), id: \.offset) { _, moment in
+                        Button { remember(query); model.playQuote(hit, at: moment) } label: {
+                            resultRow(title: moment.text, subtitle: hit.episode.episodetitle, chip: moment.start?.clock ?? "QUOTE")
+                        }.buttonStyle(.plain)
+                    }
+                } header: { Eyebrow(text: "Said on \(hit.episode.podcastname)") }
+            }
         }
         if !podcastMatches.isEmpty {
             Section { ForEach(podcastMatches) { show in

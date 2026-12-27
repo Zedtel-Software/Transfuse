@@ -337,7 +337,7 @@ private struct LiveGuideGrid: View {
 
 /// The highlighted channel, playing muted. Tap to watch. Playlist channels only: on a Diffuse
 /// server a preview would take a tuner.
-private struct GuidePreview: View {
+struct GuidePreview: View {
     var channel: Channel
     @Environment(AppModel.self) private var model
     @State private var player: AVPlayer?

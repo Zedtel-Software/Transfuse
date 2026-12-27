@@ -150,6 +150,7 @@ struct RetroGuideView: View {
     @Environment(AppModel.self) private var model
     @State private var selected = 0
     @State private var favoritesOnly = false
+    @State private var info: Channel?
 
     private var palette: RetroPalette { .current }
     private var rows: [Channel] {
@@ -175,20 +176,29 @@ struct RetroGuideView: View {
                 }
                 RetroLegend(palette: palette, hint: compact ? "Tap row · tap show to watch" : "PAGE ▲▼  ·  DAY ◀▶  ·  ◀ REW to start",
                             onRecord: { record() },
-                            onInfo: { if let current { model.watchLive(current) } },
+                            onInfo: { info = current },
                             onFav: { favoritesOnly.toggle() })
             }
             .background(LinearGradient(colors: [palette.backgroundTop, palette.backgroundBottom], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
             .overlay { VHSOverlay().ignoresSafeArea() }
         }
         .environment(\.colorScheme, .dark)
+        .navigationDestination(item: $info) { ProgramInfoView(channel: $0) }
     }
 
     private func banner(compact: Bool) -> some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
                 LinearGradient(colors: [palette.backgroundTop, palette.backgroundBottom], startPoint: .top, endPoint: .bottom)
-                    .overlay { if let current { ChannelTile(channel: current, size: compact ? 90 : 150) } }
+                    .overlay {
+                        if let current {
+                            if current.streamURL != nil && !compact {
+                                GuidePreview(channel: current).aspectRatio(16 / 9, contentMode: .fit).padding(14)
+                            } else {
+                                ChannelTile(channel: current, size: compact ? 90 : 150)
+                            }
+                        }
+                    }
                     .frame(width: geo.size.width * 0.52)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .overlay(alignment: .topTrailing) {
@@ -325,6 +335,10 @@ struct RetroGuideView: View {
 
     private func record() {
         guard let current, let programme = current.now else { return }
+        guard current.serverID != nil else {
+            model.liveError = "Recording needs a Diffuse server."
+            return
+        }
         Task {
             do { try await model.server.record(programme, on: current) } catch { model.liveError = error.localizedDescription }
         }
@@ -339,8 +353,12 @@ struct RetroGuideView: View {
 struct RetroLivePlayer: View {
     var video: PlayableVideo
     @Binding var position: TimeInterval
+    @Binding var isPlaying: Bool
+    @Binding var shown: Bool
     var liveEdge: TimeInterval
     var engine: PlaybackEngine?
+    var pip: PictureInPicture
+    var onChannel: (Int) -> Void
     var onClose: () -> Void
 
     @Environment(AppModel.self) private var model
@@ -359,26 +377,29 @@ struct RetroLivePlayer: View {
             let compact = geo.size.width < 600
             ZStack(alignment: .bottom) {
                 Group {
-                    if let engine { PlayerLayerView(player: engine.player) } else { Color.black }
+                    if let engine { PlayerLayerView(player: engine.player, pip: pip) } else { Color.black }
                 }
                 .ignoresSafeArea()
+                .overlay {
+                    PlayerGestureLayer(isLive: true, position: position, limit: liveEdge,
+                                       onScrub: { position = $0 },
+                                       onTap: { withAnimation(.easeInOut(duration: 0.2)) { shown.toggle() } },
+                                       onSkip: { position = min(max(position + $0, 0), liveEdge) },
+                                       onChannel: onChannel)
+                }
 
                 LinearGradient(stops: [.init(color: palette.banner, location: 0), .init(color: palette.banner.opacity(0.92), location: 0.3), .init(color: .clear, location: 0.6)], startPoint: .bottom, endPoint: .top)
                     .ignoresSafeArea()
                     .allowsHitTesting(false)
+                    .opacity(shown ? 1 : 0)
 
                 VStack(spacing: 0) {
                     HStack(alignment: .top) {
                         flag
                         Spacer()
-                        Button(action: onClose) {
-                            Text("EXIT").font(RetroPalette.font(13)).foregroundStyle(.white)
-                                .padding(.horizontal, 14).frame(height: 34)
-                                .background(LinearGradient(colors: [palette.ovalHighlight, palette.ovalShadow], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.ovalBorder, lineWidth: 2))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Close player")
+                        retroButton(isPlaying ? "PAUSE" : "PLAY") { isPlaying.toggle() }
+                        if pip.isSupported { retroButton("PIP") { pip.toggle() } }
+                        retroButton("EXIT", action: onClose).accessibilityLabel("Close player")
                     }
                     .padding(20)
                     Spacer()
@@ -386,14 +407,39 @@ struct RetroLivePlayer: View {
                     infoBanner(compact: compact)
                     RetroLegend(palette: palette, hint: compact ? "◀ REW · CH ▲▼" : "◀ REW to start  ·  ▶❚❚ PLAY/PAUSE  ·  CH ▲▼",
                                 onRecord: { model.toggleRecording(video) },
-                                onFav: { },
+                                onFav: { toggleFavorite() },
                                 onPVR: { position = 0 })
                 }
+                .opacity(shown ? 1 : 0)
+                .allowsHitTesting(shown)
             }
             .overlay { VHSOverlay().ignoresSafeArea() }
         }
         .environment(\.colorScheme, .dark)
     }
+
+    private func retroButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(RetroPalette.font(13)).foregroundStyle(.white)
+                .padding(.horizontal, 14).frame(height: 40)
+                .background(LinearGradient(colors: [palette.ovalHighlight, palette.ovalShadow], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(palette.ovalBorder, lineWidth: 2))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func toggleFavorite() {
+        guard let channel else { return }
+        if model.favorites.contains(where: { $0.key == channel.key }) {
+            model.favorites.removeAll { $0.key == channel.key }
+        } else {
+            model.favorites.append(FavoriteChannel(key: channel.key, number: channel.number, name: channel.name, category: channel.category))
+        }
+    }
+
+    /// How far through the programme it is, from the guide.
+    private var elapsed: Double { min(max(channel?.progress ?? 0, 0), 1) }
 
     private var flag: some View {
         HStack(spacing: 9) {
@@ -485,13 +531,9 @@ struct RetroLivePlayer: View {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.16))
-                        Capsule().fill(palette.progress).frame(width: geo.size.width * min(position / video.duration, 1))
+                        Capsule().fill(palette.progress).frame(width: geo.size.width * elapsed)
                     }
                     .overlay(Capsule().strokeBorder(palette.ovalBorder, lineWidth: 1))
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
-                        position = min(max(drag.location.x / geo.size.width, 0), 1) * min(liveEdge, video.duration)
-                    })
                 }
                 .frame(height: 8)
                 Text("LIVE").font(RetroPalette.font(11, bold: false))

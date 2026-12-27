@@ -134,6 +134,14 @@ struct ServerChannel: Decodable, Identifiable, Hashable, Sendable {
     var exit: String?
 }
 
+struct ServerQuote: Decodable, Hashable, Sendable {
+    var itemId: String
+    var title: String
+    var show: String?
+    var start: Double
+    var text: String
+}
+
 struct ServerProgramme: Decodable, Identifiable, Hashable, Sendable {
     var id: String
     var channelId: String
@@ -498,6 +506,13 @@ struct TransfuseAPI: Sendable {
     }
 
     func conflicts() async throws -> ServerConflicts { try await get("/conflicts") }
+
+    /// Where something was said, in the films and shows Diffuse has indexed.
+    func quotes(_ term: String) async throws -> [ServerQuote] {
+        struct Reply: Decodable { var hits: [ServerQuote] }
+        let reply: Reply = try await get("/quotes", query: [URLQueryItem(name: "q", value: term)])
+        return reply.hits
+    }
 
     func guide(from: Date, to: Date, channel: String? = nil) async throws -> [ServerProgramme] {
         var query = [URLQueryItem(name: "from", value: ServerDate.string(from)), URLQueryItem(name: "to", value: ServerDate.string(to))]

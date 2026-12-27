@@ -77,7 +77,8 @@ struct PlayerView: View {
     var body: some View {
         Group {
             if theme.isRetro && video.isLive {
-                RetroLivePlayer(video: video, position: $position, liveEdge: liveEdge, engine: engine) { dismiss() }
+                RetroLivePlayer(video: video, position: $position, isPlaying: $isPlaying, shown: $showsChrome,
+                                liveEdge: liveEdge, engine: engine, pip: pip, onChannel: changeChannel) { dismiss() }
             } else {
                 GeometryReader { geo in
                     if geo.size.width > geo.size.height { landscape } else { portrait }

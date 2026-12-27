@@ -37,6 +37,7 @@ final class PinePodsConnection {
     func disconnect() {
         Keychain.delete(account: Self.account)
         UserDefaults.standard.removeObject(forKey: "pinepodsURL")
+        UserDefaults.standard.removeObject(forKey: "pinepodsAgreed")
         address = ""
         status = ""
         episodes = [:]
@@ -62,17 +63,54 @@ final class PinePodsConnection {
                 for episode in listed { episodes[episode.episodeurl] = episode }
                 for local in library.episodesByFeed[feed.absoluteString] ?? [] {
                     guard let remote = episodes[local.audioURL.absoluteString] else { continue }
-                    if remote.completed == true {
-                        library.setPlayed(local, true)
-                    } else if let at = remote.listenduration, at > 1 {
-                        library.saveProgress(local, position: at, duration: local.duration)
-                    }
+                    await reconcile(local, with: remote, library: library, api: api, user: id)
                 }
             }
             status = "\(followed) shows synced" + (failed > 0 ? ", \(failed) feeds didn't load" : "")
         } catch {
             status = error.localizedDescription
         }
+    }
+
+    func quotes(_ term: String) async throws -> [PinePodsAPI.QuoteHit] {
+        guard let api else { return [] }
+        return try await api.quotes(term)
+    }
+
+    /// Brings one episode's position into step, in whichever direction is newer.
+    private func reconcile(_ item: PodcastItem, with remote: PinePodsAPI.Episode, library: PodcastLibrary,
+                           api: PinePodsAPI, user: Int) async {
+        let key = item.audioURL.absoluteString
+        let base = agreed[key]
+        if library.isPlayed(item) {
+            if remote.completed != true { try? await api.complete(remote, user: user) }
+            return
+        }
+        let local = library.resumePosition(item)
+        if remote.completed == true {
+            // Finished elsewhere, unless this iPad has moved since (listening again).
+            if base == nil || abs(local - (base ?? 0)) < 2 { library.setPlayed(item, true) }
+            return
+        }
+        let server = remote.listenduration ?? 0
+        let position = PinePodsAPI.merge(local: local, remote: server, base: base)
+        guard position > 1 else { return }
+        if abs(position - local) >= 2 { library.saveProgress(item, position: position, duration: item.duration) }
+        if abs(position - server) >= 2 {
+            // If the server doesn't take it, leave the old agreement so the next sync tries again.
+            do { try await api.record(position: position, episode: remote, user: user) } catch { return }
+        }
+        remember(key, position)
+    }
+
+    private var agreed: [String: Double] {
+        (UserDefaults.standard.dictionary(forKey: "pinepodsAgreed") as? [String: Double]) ?? [:]
+    }
+
+    private func remember(_ key: String, _ position: TimeInterval) {
+        var all = agreed
+        all[key] = position
+        UserDefaults.standard.set(all, forKey: "pinepodsAgreed")
     }
 
     /// Called as an episode plays; sends at most every 15 seconds.
@@ -84,7 +122,9 @@ final class PinePodsConnection {
         lastSent = Date()
         let length = duration ?? episode.episodeduration ?? 0
         Task {
-            try? await api.record(position: position, episode: episode, user: user)
+            if (try? await api.record(position: position, episode: episode, user: user)) != nil {
+                remember(item.audioURL.absoluteString, position)
+            }
             if length > 0, position >= length - max(30, length * 0.02) { try? await api.complete(episode, user: user) }
         }
     }

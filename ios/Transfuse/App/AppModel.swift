@@ -164,6 +164,19 @@ final class AppModel {
                                 playbackURL: url == episode.audioURL ? nil : url)
     }
 
+    /// Plays a searched quote's episode from just before it was said.
+    func playQuote(_ hit: PinePodsAPI.QuoteHit, at moment: PinePodsAPI.Moment) {
+        guard let audioURL = URL(string: hit.episode.episodeurl) else { return }
+        let known = podcasts.latest(limit: 5000).first { $0.audioURL == audioURL }
+        let episode = known ?? PodcastItem(id: hit.episode.episodeurl, feedURL: hit.episode.feedurl.flatMap { URL(string: $0) } ?? audioURL,
+                                           title: hit.episode.episodetitle, duration: hit.episode.episodeduration, audioURL: audioURL)
+        guard var item = podcastItem(episode) else { return }
+        if let start = moment.start { item.startAt = max(start - 3, 0) }
+        if known == nil { item.track.artist = hit.episode.podcastname }
+        audio.play([item])
+        showsPodcastPlayer = true
+    }
+
     /// Plays an episode from where you left off and opens the podcast player.
     func playPodcast(_ episode: PodcastItem) {
         guard let item = podcastItem(episode) else { return }
@@ -416,6 +429,20 @@ final class AppModel {
                 playingVideo = try await jellyfin.playable(item, fromStart: fromStart)
             } catch {
                 playbackError = "Couldn't play “\(item.name)”. \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Plays a searched line from just before it's said.
+    func playQuote(_ quote: ServerQuote) {
+        guard preparingTitle == nil else { return }
+        preparingTitle = quote.title
+        Task {
+            defer { preparingTitle = nil }
+            do {
+                playingVideo = try await jellyfin.playable(id: quote.itemId, at: max(quote.start - 3, 0))
+            } catch {
+                playbackError = "Couldn't play “\(quote.title)”. \(error.localizedDescription)"
             }
         }
     }

@@ -39,6 +39,43 @@ struct PinePodsAPI: Sendable {
         return try decoder.decode(type, from: data)
     }
 
+    /// A place in an episode where the words were said.
+    struct Moment: Decodable, Hashable, Sendable {
+        var start: Double?
+        var text: String
+    }
+
+    struct QuoteHit: Decodable, Sendable {
+        struct Source: Decodable, Sendable {
+            var episodetitle: String
+            var podcastname: String
+            var episodeurl: String
+            var feedurl: String?
+            var episodeduration: Double?
+        }
+        var episode: Source
+        var moments: [Moment]
+    }
+
+    /// Searches what was said, across your transcribed episodes.
+    func quotes(_ term: String) async throws -> [QuoteHit] {
+        struct Reply: Decodable { var results: [QuoteHit] }
+        var query = URLComponents()
+        query.queryItems = [URLQueryItem(name: "q", value: term), URLQueryItem(name: "limit", value: "15")]
+        let encoded = (query.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        return try Self.decode(Reply.self, from: try await send("/api/data/transcripts/search?" + encoded)).results
+    }
+
+    /// Which position wins. `base` is what both sides last agreed on: the side that moved
+    /// since then is the newer one. When both moved, or nothing was agreed, the further one.
+    static func merge(local: TimeInterval, remote: TimeInterval, base: TimeInterval?) -> TimeInterval {
+        if let base {
+            if abs(local - base) < 2 { return remote }
+            if abs(remote - base) < 2 { return local }
+        }
+        return max(local, remote)
+    }
+
     func userID() async throws -> Int {
         struct Reply: Decodable { var retrieved_id: Int? }
         let reply = try Self.decode(Reply.self, from: try await send("/api/data/get_user"))
