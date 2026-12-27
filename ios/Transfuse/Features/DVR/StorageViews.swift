@@ -152,13 +152,13 @@ struct AddServerStorageSheet: View {
 
     private var canAdd: Bool {
         switch choice {
-        case .folder: path.hasPrefix("/")
+        case .folder: return path.hasPrefix("/")
         case .backend:
             guard let backend else { return false }
             let required = backend.fields.filter { $0.required == true }.allSatisfy { !(values[$0.key] ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
             let needsFolder = ["smb", "s3", "b2"].contains(backend.type)
             return required && (!needsFolder || !folder.trimmingCharacters(in: .whitespaces).isEmpty)
-        case .remote: !remote.isEmpty
+        case .remote: return !remote.isEmpty
         }
     }
 
