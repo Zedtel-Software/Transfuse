@@ -19,7 +19,7 @@ struct HomeView: View {
                                 .buttonStyle(.plain)
                         }
                     }
-                    if model.usesServerLiveTV {
+                    if model.hasLiveTV {
                         Rail(title: "On Now", items: Array(model.liveChannels.prefix(5))) { channel in
                             Button { model.watchLive(channel) } label: { LiveCard(channel: channel) }
                                 .buttonStyle(.plain)
@@ -33,7 +33,7 @@ struct HomeView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    if !model.jellyfin.isConnected && !model.usesServerLiveTV {
+                    if !model.jellyfin.isConnected && !model.hasLiveTV {
                         ContentUnavailableView("Nothing connected yet", systemImage: "play.tv",
                                                description: Text("Add your Jellyfin or Diffuse server in Settings, under Sources & Integrations."))
                             .padding(.top, 120)

@@ -14,6 +14,8 @@ struct ProgramInfoView: View {
     private var server: ServerConnection { model.server }
     /// The guide programme on now, when the guide has one.
     private var programme: Programme? { channel.now?.serverID != nil ? channel.now : nil }
+    /// What's on, from either source (only a server's programme can be recorded).
+    private var listing: Programme? { channel.now?.start != nil ? channel.now : nil }
     private var seriesRule: ServerSeries? { programme.flatMap { server.series(for: $0, on: channel) } }
     private var episodeRecording: ServerRecording? { programme?.serverID.flatMap { server.recordingForProgramme($0) } }
     private var isRecording: Bool { seriesRule != nil }
@@ -56,40 +58,42 @@ struct ProgramInfoView: View {
             HStack(spacing: 11) {
                 LiveBadge()
                 Text(channel.label).font(.zed(14, .semibold)).foregroundStyle(Palette.textSecondary)
-                Text(programme?.time ?? "").font(.zed(13)).foregroundStyle(Palette.textTertiary)
+                Text(listing?.time ?? "").font(.zed(13)).foregroundStyle(Palette.textTertiary)
             }
             .padding(.bottom, 12)
             Text(title).font(.zed(sizeClass == .regular ? 44 : 34, .heavy)).tracking(-1.2).foregroundStyle(Palette.textPrimary)
             FlowLayout(spacing: 10) {
-                if let subtitle = programme?.subtitle { Text(subtitle).font(.zed(14, .semibold)).foregroundStyle(Palette.textSecondary) }
-                if let category = programme?.category { FormatChip(text: category.uppercased()) }
+                if let subtitle = listing?.subtitle { Text(subtitle).font(.zed(14, .semibold)).foregroundStyle(Palette.textSecondary) }
+                if let category = listing?.category { FormatChip(text: category.uppercased()) }
                 if episodeRecording?.status == .recording { OutlineTag(text: "RECORDING", tint: Palette.live) }
                 else if episodeRecording != nil { OutlineTag(text: "WILL RECORD", tint: Palette.live) }
             }
             .padding(.top, 12)
             FlowLayout(spacing: 11) {
                 PrimaryButton(title: "Watch Live") { model.watchLive(channel) }
-                Button(action: toggleSeries) {
-                    HStack(spacing: 8) {
-                        RecordingDot(active: isRecording)
-                        Text(isRecording ? "Recording…" : "Record Series")
+                if channel.serverID != nil {
+                    Button(action: toggleSeries) {
+                        HStack(spacing: 8) {
+                            RecordingDot(active: isRecording)
+                            Text(isRecording ? "Recording…" : "Record Series")
+                        }
+                        .font(.zed(15, .semibold))
+                        .foregroundStyle(isRecording ? .white : Palette.textPrimary)
+                        .padding(.horizontal, 20).padding(.vertical, 12)
+                        .background(isRecording ? Palette.live : Palette.surfaceStrong, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .font(.zed(15, .semibold))
-                    .foregroundStyle(isRecording ? .white : Palette.textPrimary)
-                    .padding(.horizontal, 20).padding(.vertical, 12)
-                    .background(isRecording ? Palette.live : Palette.surfaceStrong, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .buttonStyle(.plain)
+                    .disabled(working || programme == nil)
+                    .accessibilityAddTraits(isRecording ? .isSelected : [])
+                    Button(action: toggleEpisode) {
+                        Image(systemName: episodeRecording == nil ? "record.circle" : "record.circle.fill")
+                            .font(.system(size: 16, weight: .semibold)).frame(width: 30, height: 30)
+                            .foregroundStyle(episodeRecording == nil ? Palette.textPrimary : Palette.live)
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(working || programme == nil)
+                    .accessibilityLabel(episodeRecording == nil ? "Record this episode" : "Cancel this recording")
                 }
-                .buttonStyle(.plain)
-                .disabled(working || programme == nil)
-                .accessibilityAddTraits(isRecording ? .isSelected : [])
-                Button(action: toggleEpisode) {
-                    Image(systemName: episodeRecording == nil ? "record.circle" : "record.circle.fill")
-                        .font(.system(size: 16, weight: .semibold)).frame(width: 30, height: 30)
-                        .foregroundStyle(episodeRecording == nil ? Palette.textPrimary : Palette.live)
-                }
-                .buttonStyle(.glass)
-                .disabled(working || programme == nil)
-                .accessibilityLabel(episodeRecording == nil ? "Record this episode" : "Cancel this recording")
             }
             .padding(.top, 20)
             if let id = channel.serverID, !server.exits.isEmpty {
@@ -136,19 +140,19 @@ struct ProgramInfoView: View {
     }
 
     private var synopsis: some View {
-        Text(programme?.synopsis ?? "No description in the guide.")
+        Text(listing?.synopsis ?? "No description in the guide.")
             .font(.zed(15)).lineSpacing(5)
             .foregroundStyle(Palette.textSecondary)
     }
 
     private var detailRows: [(key: String, value: String)] {
         var rows: [(key: String, value: String)] = [("Channel", channel.label)]
-        if let programme, let start = programme.start {
+        if let programme = listing, let start = programme.start {
             rows.append(("Airs", "\(DVRFormat.when(start)) – \(programme.time.components(separatedBy: " – ").last ?? "")"))
             if let stop = programme.stop { rows.append(("Runtime", DVRFormat.duration(stop.timeIntervalSince(start)))) }
         }
-        if let category = programme?.category { rows.append(("Genre", category)) }
-        if let subtitle = programme?.subtitle { rows.append(("Episode", subtitle)) }
+        if let category = listing?.category { rows.append(("Genre", category)) }
+        if let subtitle = listing?.subtitle { rows.append(("Episode", subtitle)) }
         if let next = channel.next { rows.append(("Up next", "\(next.title) · \(next.time.components(separatedBy: " – ").first ?? "")")) }
         if let rule = seriesRule { rows.append(("Series rule", "Every \(rule.weekdays.map { Calendar.current.weekdaySymbols[$0] }.formatted()) at \(rule.startLocal)")) }
         return rows

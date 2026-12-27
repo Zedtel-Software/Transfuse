@@ -384,9 +384,12 @@ final class AppModel {
 
     /// The connected server's channels and guide.
     var usesServerLiveTV: Bool { server.isConnected && !server.lineup.isEmpty }
-    var liveChannels: [Channel] { usesServerLiveTV ? server.lineup : [] }
+    /// An M3U playlist and XMLTV guide work on their own; a connected Diffuse replaces them.
+    let iptv = IPTVSource()
+    var hasLiveTV: Bool { !liveChannels.isEmpty }
+    var liveChannels: [Channel] { usesServerLiveTV ? server.lineup : iptv.lineup }
     var featuredChannel: Channel? { liveChannels.first }
-    var guideTimes: [String] { usesServerLiveTV ? server.lineupTimes : [] }
+    var guideTimes: [String] { usesServerLiveTV ? server.lineupTimes : iptv.lineupTimes }
 
     /// Channel being tuned on the server (the player opens once video is ready).
     var tuningChannel: String?
@@ -413,13 +416,23 @@ final class AppModel {
     }
 
     func watchLive(_ channel: Channel) {
+        if let url = channel.streamURL {
+            let now = channel.now
+            playingVideo = PlayableVideo(
+                title: now?.title ?? channel.name,
+                subtitle: [channel.number, channel.name, now?.time ?? ""].filter { !$0.isEmpty }.joined(separator: " · "),
+                isLive: true, duration: 1, position: 0, programmeStart: ServerConnection.clock(.now), url: url, channelKey: channel.key)
+            return
+        }
         guard channel.serverID != nil else { return }
         guard tuningChannel == nil else { return }
         tuningChannel = channel.name
         Task {
             defer { tuningChannel = nil }
             do {
-                playingVideo = try await server.watchLive(channel)
+                var video = try await server.watchLive(channel)
+                video.channelKey = channel.key
+                playingVideo = video
             } catch let error as ServerError where error.status == 409 {
                 liveError = "All \(server.tuners) tuners are busy recording or showing live TV. Stop one to watch \(channel.name)."
             } catch {

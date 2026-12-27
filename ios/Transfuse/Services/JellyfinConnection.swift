@@ -539,7 +539,9 @@ final class JellyfinConnection {
         } else {
             subtitle = Self.meta(item)
         }
-        let resume = fromStart || item.isPlayed ? 0 : item.resumePosition
+        // The server's current position, not the one in a list loaded earlier.
+        let latest = details?.userData != nil ? details! : item
+        let resume = fromStart || latest.isPlayed ? 0 : latest.resumePosition
         return PlayableVideo(title: item.name, subtitle: subtitle, duration: runtime, position: resume,
                              chapterMarks: chapters.map(\.fraction).filter { $0 > 0 }, chapters: chapters, trickplay: trickplay,
                              upNext: upNext.map { [$0.episodeLabel, $0.name].compactMap { $0 }.joined(separator: " · ") },

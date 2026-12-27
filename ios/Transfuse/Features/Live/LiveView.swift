@@ -8,9 +8,9 @@ struct LiveView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if !model.usesServerLiveTV {
+                if !model.hasLiveTV {
                     ContentUnavailableView("No Live TV yet", systemImage: "tv",
-                                           description: Text("Connect a Diffuse server in Settings, under Sources & Integrations."))
+                                           description: Text("Add an M3U playlist and XMLTV guide, or connect a Diffuse server, in Settings under Sources & Integrations."))
                 } else if ThemeSettings.shared.isRetro {
                     RetroGuideView()
                 } else if sizeClass == .regular {

@@ -348,7 +348,7 @@ struct RetroLivePlayer: View {
     private var palette: RetroPalette { .current }
     private var surf: [Channel] { model.liveChannels }
     private var channel: Channel? {
-        surf.first { $0.serverID == video.liveSession?.channelId }
+        surf.first { $0.key == video.channelKey }
     }
     private var title: String { video.title }
     private var flagNumber: String { channel?.number ?? "" }
@@ -424,7 +424,7 @@ struct RetroLivePlayer: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(surf) { channel in
-                        let on = channel.serverID == video.liveSession?.channelId
+                        let on = channel.key == video.channelKey
                         Button { model.watchLive(channel) } label: {
                             HStack(spacing: 10) {
                                 VStack(spacing: 0) {

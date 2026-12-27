@@ -27,7 +27,7 @@ Every screen in the design (turns 1a–19a) is built for iPhone and iPad:
 | Profiles | Who's watching? (13a/14a), PIN lock (14a), Manage / Switch profiles (13a), kids library "Riley's Zone" (14a) | Launch · Settings › Profiles · pick Riley |
 | Home | Unified feed + Jump Back In (2a), On Now, From Your Audio, cross-media For You (10a) | Home |
 | Library | Featured film, Movies, Continue Watching (1a) | Library |
-| Live TV | iPhone list (1a), iPad Now & Next EPG (1a), program page with cast, details, episodes and Record Series (17a/19a), More Like This (17a), CBC channel hub (7a), channel lineup (17a), drag-to-reorder favourites (16a/17a) | Live (menu top-left) |
+| Live TV | From an M3U playlist with an XMLTV guide, or from a Diffuse server (which adds recording): iPhone list, iPad Now & Next guide, programme info, channel lineup, favourites, Multiview | Live (menu top-left) |
 | DVR | Recordings + scheduled + storage meter (5a), conflict + manage storage (6a), storage providers (6a), Add NAS (7a), export (17a) | Live › menu › DVR |
 | Multiview | 1 main + 4 PIP, tap to promote, speaker to hear, layouts, audio-follow / duck settings (17a–19a) | Live › menu · player › PiP |
 | Player | Portrait (1a), landscape (2a), Time Warp for live (5a/6a), Smart Skip intro/ads/outro (8a), Audio & Subtitles with OpenSubtitles + upload (10a), AirPlay (8a), chapters, speed, Sleep Mode (5a) | Play anything |
@@ -35,7 +35,7 @@ Every screen in the design (turns 1a–19a) is built for iPhone and iPad:
 | Audio | Music / Podcasts / Radio (3a/6a), Made For You (9a), Because you listened, playlists with likes (9a), smart playlist (10a), Cover Flow (8a), artist + tour dates (8a), taste tuner (9a), equalizer + preset library (10a/11a), Now Playing (2a), synced lyrics (8a), podcast player with chapters + transcript (4a/8a), radio station detail (7a) | Audio |
 | Books | Reading Now / Discover / Collections / Finished (3a/4a), reader (2a) | Books (iPad) · Library › Books (iPhone) |
 | Search | All media, plus search by lyric (9a) | Search › Lyrics scope |
-| Remote | iPhone remote for Apple TV: Live TV (keypad, favourites) and Movie (scrubber) modes with feature panels (14a–16a) | Live › menu › Remote (iPhone) |
+| Remote | Controls other Jellyfin players | Live › menu › Remote for Other Players |
 | Settings | Hub, Sources & Integrations (4a), Appearance: themes + accent colour with live Retromodern preview (11a/12a), Devices & Battery (12a), Diffuse connection | Avatar (top right) |
 
 Design adaptations: the design's indigo accent is Zedtel teal (or the chosen accent), Time Warp's purple is Zedtel gold, and the Retromodern oval carries the Zedtel wordmark instead of a third-party satellite logo.

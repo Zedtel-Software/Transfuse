@@ -16,6 +16,7 @@ struct SourcesView: View {
     @State private var asksForAddress = false
     @State private var address = ""
     @State private var showsServer = false
+    @State private var showsIPTV = false
     @State private var showsJellyfin = false
     @State private var showsCalibre = false
     @State private var showsTrakt = false
@@ -29,7 +30,8 @@ struct SourcesView: View {
             Integration(name: "Jellyfin", detail: "", letter: "J", hue: 268, action: .connect, actionTitle: "Connect"),
             Integration(name: "Diffuse", detail: "", letter: "T", hue: 165, action: .connect, actionTitle: "Connect"),
             Integration(name: "Calibre", detail: "", letter: "C", hue: 30, action: .connect, actionTitle: "Connect"),
-            Integration(name: "Import M3U Playlist", detail: "Load channels from a .m3u / .m3u8 file or URL", letter: "M", hue: 30, action: .chooseFile, actionTitle: "Import"),
+            Integration(name: "IPTV (M3U + XMLTV)", detail: "Live TV from a playlist and guide", letter: "TV", hue: 190, action: .connect, actionTitle: "Set Up"),
+            Integration(name: "Import M3U Playlist", detail: "Send a playlist to your Diffuse server", letter: "M", hue: 30, action: .chooseFile, actionTitle: "Import"),
         ]),
         IntegrationGroup(label: "Metadata & Scrobbling", rows: [
             Integration(name: "Trakt", detail: "Scrobble what you watch · watch history", letter: "Tk", hue: 12, action: .connect, actionTitle: "Connect"),
@@ -90,6 +92,7 @@ struct SourcesView: View {
             .navigationTitle("Sources & Integrations")
             .navigationBarTitleDisplayMode(.large)
             .sheet(isPresented: $showsServer) { ServerConnectView() }
+            .sheet(isPresented: $showsIPTV) { IPTVSettingsView() }
             .sheet(isPresented: $showsJellyfin) { JellyfinConnectView() }
             .sheet(isPresented: $showsCalibre) { CalibreConnectView() }
             .sheet(isPresented: $showsTrakt) { TraktConnectView() }
@@ -182,6 +185,7 @@ struct SourcesView: View {
     }
 
     private static let serverRow = "Diffuse"
+    private static let iptvRow = "IPTV (M3U + XMLTV)"
     private static let playlistRowName = "Import M3U Playlist"
 
     private static let jellyfinRow = "Jellyfin"
@@ -230,6 +234,13 @@ struct SourcesView: View {
     /// The Diffuse server and Jellyfin rows show the real connections.
     private func display(_ row: Integration) -> Integration {
         if row.name == Self.jellyfinRow { return displayJellyfin(row) }
+        if row.name == Self.iptvRow, model.iptv.isConfigured {
+            var row = row
+            row.action = .connected
+            row.actionTitle = "Edit"
+            row.detail = model.iptv.summary
+            return row
+        }
         if row.name == Self.calibreRow { return displayCalibre(row) }
         if row.name == Self.vpnRow { return displayVPN(row) }
         if row.name == Self.traktRow { return displayTrakt(row) }
@@ -345,6 +356,10 @@ struct SourcesView: View {
             showsServer = true
             return
         }
+        if row.name == Self.iptvRow {
+            showsIPTV = true
+            return
+        }
         if row.name == Self.jellyfinRow {
             showsJellyfin = true
             return
@@ -384,7 +399,7 @@ private struct IntegrationRow: View {
     var action: () -> Void
     /// Still tappable when connected (opens the row's settings).
     var managesConnection: Bool {
-        ["Diffuse", "Jellyfin", "Calibre", "VPN Exits", "Trakt", "TheTVDB", "OpenSubtitles", "API Keys"].contains(row.name)
+        ["IPTV (M3U + XMLTV)", "Diffuse", "Jellyfin", "Calibre", "VPN Exits", "Trakt", "TheTVDB", "OpenSubtitles", "API Keys"].contains(row.name)
     }
 
     var body: some View {

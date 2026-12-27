@@ -72,6 +72,8 @@ struct Channel: Identifiable, Hashable {
     /// Set for channels on a connected Diffuse.
     var serverID: String? = nil
     var logo: URL? = nil
+    /// Set for channels from an IPTV playlist, which play directly.
+    var streamURL: URL? = nil
 
     var now: Programme? { programmes.first(where: \.isLive) ?? programmes.first }
     /// The next programme after the one on now.
@@ -164,6 +166,8 @@ struct PlayableVideo: Identifiable, Hashable {
     var isGrowing = false
     /// Live TV through a Diffuse server: the player keeps the session alive and leaves it on close.
     var liveSession: ServerLiveSession? = nil
+    /// `Channel.key` of the live channel playing, for channel up and down.
+    var channelKey: String? = nil
     /// From Jellyfin: the player reports start, progress and stop so Continue Watching stays current.
     var jellyfin: JellyfinStream? = nil
     /// What it is (movie or episode ids), for Trakt scrobbling and OpenSubtitles.

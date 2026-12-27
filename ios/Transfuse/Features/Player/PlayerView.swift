@@ -170,8 +170,8 @@ struct PlayerView: View {
     /// The next or previous channel in the lineup. The new one opens in a new player.
     private func changeChannel(_ step: Int) {
         let channels = model.liveChannels
-        guard let name = video.liveSession?.channelName,
-              let index = channels.firstIndex(where: { $0.name == name }), channels.count > 1 else { return }
+        guard let key = video.channelKey,
+              let index = channels.firstIndex(where: { $0.key == key }), channels.count > 1 else { return }
         let next = channels[(index + step + channels.count) % channels.count]
         withAnimation { skipToast = "Tuning \(next.name)…" }
         model.watchLive(next)

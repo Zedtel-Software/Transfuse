@@ -5,6 +5,7 @@ import SwiftUI
 struct TransfuseApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         let model = AppModel()
@@ -23,6 +24,11 @@ struct TransfuseApp: App {
                     for await _ in NetworkPath.routeChanges() { await model.server.networkChanged() }
                 }
                 .task { await model.server.keepGuideFresh() }
+                .task { await model.iptv.keepFresh() }
+                // Progress made on other devices shows up when you come back to the app.
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { Task { await model.jellyfin.refresh() } }
+                }
                 .task(id: model.jellyfin.baseURL) { await model.jellyfin.refresh() }
                 .task {
                     for await expensive in NetworkPath.expensiveUpdates() { model.jellyfin.onExpensiveNetwork = expensive }

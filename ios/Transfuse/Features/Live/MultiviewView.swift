@@ -5,7 +5,8 @@ import SwiftUI
 struct MultiviewView: View {
     private struct Tile: Identifiable {
         var channel: Channel
-        var session: ServerLiveSession
+        /// nil for IPTV channels, which have no server session.
+        var session: ServerLiveSession?
         var engine: PlaybackEngine
         var id: String { channel.key }
     }
@@ -41,7 +42,7 @@ struct MultiviewView: View {
 
             if tiles.isEmpty {
                 ContentUnavailableView("No channels yet", systemImage: "rectangle.split.2x2",
-                                       description: Text("Add up to \(Self.limit) channels. Each one uses a tuner."))
+                                       description: Text("Add up to \(Self.limit) channels. Each one is its own stream."))
                     .frame(maxHeight: .infinity)
             } else {
                 GeometryReader { geo in
@@ -68,8 +69,9 @@ struct MultiviewView: View {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
                 for tile in tiles {
+                    guard let session = tile.session else { continue }
                     do {
-                        try await model.server.keepAlive(tile.session)
+                        try await model.server.keepAlive(session)
                     } catch let error as ServerError where error.status == 410 {
                         remove(tile)
                         failure = "\(tile.channel.name) ended."
@@ -123,6 +125,7 @@ struct MultiviewView: View {
     }
 
     private func add(_ channel: Channel) {
+        if let url = channel.streamURL { return show(channel, url: url, session: nil) }
         tuning = true
         Task {
             defer { tuning = false }
@@ -131,10 +134,7 @@ struct MultiviewView: View {
                 guard let url = video.url, let session = video.liveSession else { return }
                 // The screen may have closed while the server was tuning.
                 guard !closed else { return await model.server.leave(session) }
-                let engine = PlaybackEngine(url: url, start: 0)
-                tiles.append(Tile(channel: channel, session: session, engine: engine))
-                engine.play()
-                listen(to: audioID ?? channel.key)
+                show(channel, url: url, session: session)
             } catch let error as ServerError where error.status == 409 {
                 failure = "All \(model.server.tuners) tuners are busy."
             } catch {
@@ -143,9 +143,16 @@ struct MultiviewView: View {
         }
     }
 
+    private func show(_ channel: Channel, url: URL, session: ServerLiveSession?) {
+        let engine = PlaybackEngine(url: url, start: 0)
+        tiles.append(Tile(channel: channel, session: session, engine: engine))
+        engine.play()
+        listen(to: audioID ?? channel.key)
+    }
+
     private func remove(_ tile: Tile) {
         tile.engine.stop()
-        Task { await model.server.leave(tile.session) }
+        if let session = tile.session { Task { await model.server.leave(session) } }
         tiles.removeAll { $0.id == tile.id }
         if audioID == tile.id { listen(to: tiles.first?.id) }
     }
