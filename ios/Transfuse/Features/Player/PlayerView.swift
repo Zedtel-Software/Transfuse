@@ -68,14 +68,14 @@ struct PlayerView: View {
                                        onChannel: changeChannel)
                 }
         } else {
-            VideoSurface(isLive: video.isLive, fullBleed: fullBleed)
+            Color.black
         }
     }
 
     var body: some View {
         Group {
-            if theme.isRetro && video.isLive && video.url == nil {
-                RetroLivePlayer(video: video, position: $position, liveEdge: liveEdge) { dismiss() }
+            if theme.isRetro && video.isLive {
+                RetroLivePlayer(video: video, position: $position, liveEdge: liveEdge, engine: engine) { dismiss() }
             } else {
                 GeometryReader { geo in
                     if geo.size.width > geo.size.height { landscape } else { portrait }
@@ -92,7 +92,7 @@ struct PlayerView: View {
                 SubtitlesSheet(title: video.title, engine: engine, jellyfin: jellyfin, switching: switchingTracks,
                                onAudio: chooseAudio, onSubtitle: chooseSubtitle, identity: video.identity, external: $external)
             case .airplay: AirPlaySheet()
-            case .chapters: ChaptersSheet(chapters: video.url == nil ? MockData.vodChapters : video.chapters, duration: duration) { position = $0 }
+            case .chapters: ChaptersSheet(chapters: video.chapters, duration: duration) { position = $0 }
             }
         }
         .onAppear {
@@ -445,9 +445,11 @@ struct PlayerView: View {
             GlassEffectContainer {
                 HStack(spacing: 10) {
                     GlassCircleButton(systemImage: "airplayvideo", size: 44, label: "AirPlay") { sheet = .airplay }
-                    GlassCircleButton(systemImage: "pip.enter", size: 44, label: "Picture in Picture") {
-                        dismiss()
-                        model.showsMultiview = true
+                    if video.isLive {
+                        GlassCircleButton(systemImage: "rectangle.split.2x2", size: 44, label: "Multiview") {
+                            dismiss()
+                            model.showsMultiview = true
+                        }
                     }
                     moreMenu
                 }
@@ -653,10 +655,8 @@ struct PlayerView: View {
     }
 
     private var recordButton: some View {
-        let on = model.recordingSeries.contains(video.title)
-        return Button {
-            if on { model.recordingSeries.remove(video.title) } else { model.recordingSeries.insert(video.title) }
-        } label: {
+        let on = model.isRecording(video)
+        return Button { model.toggleRecording(video) } label: {
             HStack(spacing: 7) {
                 Circle().fill(Palette.live).frame(width: 9, height: 9)
                 Text(on ? "Recording" : "Record").font(.zed(13.5, .semibold))
@@ -664,6 +664,7 @@ struct PlayerView: View {
             .foregroundStyle(.white)
         }
         .buttonStyle(.plain)
+        .disabled(!model.canRecord(video))
     }
 
     @ViewBuilder private func leadingTransport(large: Bool) -> some View {
@@ -760,11 +761,11 @@ struct PlayerView: View {
             Button { sheet = .subtitles } label: { Label("Audio & Subtitles", systemImage: "captions.bubble") }
             if video.isLive {
                 Button { position = 0 } label: { Label(video.liveSession == nil ? "Time Warp to Start" : "Time Warp to Tune-in", systemImage: "backward.end") }
-                Button { model.recordingSeries.insert(video.title) } label: { Label("Record", systemImage: "record.circle") }
-            } else if video.url == nil {
+                Button { model.toggleRecording(video) } label: { Label(model.isRecording(video) ? "Stop Recording" : "Record", systemImage: "record.circle") }
+                    .disabled(!model.canRecord(video))
+            } else if !video.chapters.isEmpty {
                 Button { sheet = .chapters } label: { Label("Chapters", systemImage: "list.bullet") }
             }
-            Button { dismiss(); model.showsMultiview = true } label: { Label("Multiview", systemImage: "rectangle.split.2x2") }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 16, weight: .bold))
@@ -787,32 +788,6 @@ struct TrailingIconLabelStyle: LabelStyle {
             configuration.title
             configuration.icon
         }
-    }
-}
-
-/// Placeholder for the video layer; swap for an `AVPlayerLayer` host once sources are wired up.
-struct VideoSurface: View {
-    var isLive = false
-    var fullBleed = false
-    var hue: Double? = nil
-
-    var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            if let hue {
-                LinearGradient(colors: [Color.tile(hue: hue, brightness: 0.4), Color.tile(hue: hue, brightness: 0.14)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            } else {
-                LinearGradient(colors: [Color(hex: 0x12403A), Color(hex: 0x061310)], startPoint: .topLeading, endPoint: .bottomTrailing)
-            }
-            Stripes(spacing: 20)
-            if fullBleed {
-                RadialGradient(colors: [.clear, .black.opacity(0.55)], center: .center, startRadius: 200, endRadius: 900)
-            }
-            Text(fullBleed ? "FULL-BLEED VIDEO" : "VIDEO")
-                .font(.mono(9))
-                .foregroundStyle(.white.opacity(0.3))
-                .padding(12)
-        }
-        .accessibilityHidden(true)
     }
 }
 
@@ -944,16 +919,4 @@ private struct UpNextCard: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Up next: \(title). \(caption)")
     }
-}
-
-#Preview("Portrait") {
-    PlayerView(video: MockData.neonHarvest).environment(AppModel())
-}
-
-#Preview("Live", traits: .landscapeLeft) {
-    PlayerView(video: MockData.playable(for: MockData.featuredLive)).environment(AppModel())
-}
-
-#Preview("Smart Skip", traits: .landscapeLeft) {
-    PlayerView(video: MockData.coastalLine).environment(AppModel())
 }

@@ -8,7 +8,10 @@ struct LiveView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if ThemeSettings.shared.isRetro {
+                if !model.usesServerLiveTV {
+                    ContentUnavailableView("No Live TV yet", systemImage: "tv",
+                                           description: Text("Connect a Diffuse server in Settings, under Sources & Integrations."))
+                } else if ThemeSettings.shared.isRetro {
                     RetroGuideView()
                 } else if sizeClass == .regular {
                     LiveGuideGrid()
@@ -25,22 +28,17 @@ struct LiveView: View {
     }
 }
 
-/// Live tab menu: DVR, Multiview, lineup, favorites, networks and (iPhone) the remote.
+/// Live tab menu: DVR, Multiview, lineup, favorites and the remote.
 struct LiveMenu: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         Menu {
             NavigationLink(value: LiveRoute.dvr) { Label("DVR Recordings", systemImage: "record.circle") }
             Button { model.showsMultiview = true } label: { Label("Multiview", systemImage: "rectangle.split.2x2") }
-            NavigationLink(value: LiveRoute.hub) { Label("Networks · CBC", systemImage: "building.columns") }
+            Button { model.showsRemote = true } label: { Label("Remote for Other Players", systemImage: "appletvremote.gen4") }
             NavigationLink(value: LiveRoute.lineup) { Label("Channel Lineup", systemImage: "list.number") }
             NavigationLink(value: LiveRoute.favorites) { Label("Manage Favorites", systemImage: "star") }
-            if sizeClass == .compact {
-                Divider()
-                Button { model.showsRemote = true } label: { Label("Remote for Apple TV", systemImage: "appletvremote.gen4") }
-            }
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
         }
@@ -54,7 +52,6 @@ extension View {
         navigationDestination(for: LiveRoute.self) { route in
             switch route {
             case .program(let channel): ProgramInfoView(channel: channel)
-            case .hub: ChannelHubView(hub: MockData.cbc)
             case .lineup: ChannelLineupView()
             case .favorites: ManageFavoritesView()
             case .dvr: DVRView()
@@ -80,32 +77,24 @@ private struct LiveList: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
 
-                Button { model.watchLive(model.featuredChannel) } label: { featuredCard }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 6)
-                    .padding(.bottom, 20)
-
-                HStack(spacing: 10) {
-                    NavigationLink(value: LiveRoute.program(model.featuredChannel)) {
-                        ShelfChip(title: "Program Info", systemImage: "info.circle")
-                    }
-                    NavigationLink(value: LiveRoute.dvr) {
-                        ShelfChip(title: "DVR", systemImage: "record.circle")
-                    }
-                    Button { model.showsMultiview = true } label: {
-                        ShelfChip(title: "Multiview", systemImage: "rectangle.split.2x2")
-                    }
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 20)
-
-                if !model.usesServerLiveTV {
-                    NavigationLink(value: LiveRoute.hub) { NetworkBanner(hub: MockData.cbc) }
+                if let featured = model.featuredChannel {
+                    Button { model.watchLive(featured) } label: { featuredCard(featured) }
                         .buttonStyle(.plain)
                         .padding(.horizontal, 20)
+                        .padding(.top, 6)
                         .padding(.bottom, 20)
+
+                    HStack(spacing: 10) {
+                        NavigationLink(value: LiveRoute.program(featured)) {
+                            ShelfChip(title: "Program Info", systemImage: "info.circle")
+                        }
+                        NavigationLink(value: LiveRoute.dvr) {
+                            ShelfChip(title: "DVR", systemImage: "record.circle")
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
                 }
 
                 Eyebrow(text: "All Channels").padding(.horizontal, 20).padding(.bottom, 12)
@@ -122,9 +111,8 @@ private struct LiveList: View {
         }
     }
 
-    private var featuredCard: some View {
-        let channel = model.featuredChannel
-        return ArtPlaceholder(cornerRadius: 18)
+    private func featuredCard(_ channel: Channel) -> some View {
+        ArtPlaceholder(cornerRadius: 18)
             .frame(height: 180)
             .overlay {
                 LinearGradient(
@@ -143,26 +131,6 @@ private struct LiveList: View {
                 .padding(14)
             }
             .accessibilityElement(children: .combine)
-    }
-}
-
-/// Entry point to a network's channel hub.
-struct NetworkBanner: View {
-    var hub: ChannelHub
-
-    var body: some View {
-        HStack(spacing: 14) {
-            LetterTile(letter: hub.name, hue: hub.hue, size: 48)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(hub.name).font(.zed(16, .bold)).foregroundStyle(Palette.textPrimary)
-                Text("\(hub.feeds.count) live feeds · \(hub.shows.count) shows · \(hub.stations.count) radio").font(.zCaption).foregroundStyle(Palette.textSecondary)
-            }
-            Spacer()
-            Image(systemName: "chevron.right").foregroundStyle(Palette.textTertiary)
-        }
-        .padding(14)
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
     }
 }
 
@@ -235,7 +203,9 @@ private struct LiveGuideGrid: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                hero
+                if let channel = model.liveChannels.first(where: { $0.key == focused }) ?? model.featuredChannel {
+                    hero(channel)
+                }
                 timeline
                 ForEach(model.liveChannels) { channel in
                     guideRow(channel)
@@ -246,9 +216,8 @@ private struct LiveGuideGrid: View {
         .ignoresSafeArea(edges: .top)
     }
 
-    private var hero: some View {
-        let channel = model.liveChannels.first { $0.key == focused } ?? model.featuredChannel
-        return HeroBackdrop(height: 400, label: "FOCUSED CHANNEL · LIVE BACKDROP") {
+    private func hero(_ channel: Channel) -> some View {
+        HeroBackdrop(height: 400) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 12) {
                     LiveBadge()
@@ -257,7 +226,7 @@ private struct LiveGuideGrid: View {
                 }
                 .padding(.bottom, 16)
                 Text(channel.now?.title ?? "").font(.zed(42, .bold)).tracking(-1.2).foregroundStyle(Palette.textPrimary).padding(.bottom, 12)
-                if let synopsis = channel.serverID != nil ? channel.now?.synopsis : (channel.name == MockData.featuredLive.name ? MockData.featuredLiveSynopsis : nil) {
+                if let synopsis = channel.now?.synopsis {
                     Text(synopsis)
                         .lineLimit(3)
                         .font(.zed(16)).lineSpacing(4).foregroundStyle(Palette.textSecondary)
@@ -302,14 +271,14 @@ private struct LiveGuideGrid: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.hairline).frame(height: 1) }
     }
 
-    /// How long the current programme has been on ("47m" in the design).
+    /// How long the current programme has been on.
     private func elapsed(_ channel: Channel) -> String {
-        guard let start = channel.now?.start else { return "47m" }
+        guard let start = channel.now?.start else { return "" }
         return DVRFormat.duration(Date().timeIntervalSince(start))
     }
 
     private func guideRow(_ channel: Channel) -> some View {
-        let isFocused = channel.key == (focused ?? model.featuredChannel.key)
+        let isFocused = channel.key == (focused ?? model.featuredChannel?.key)
         return HStack(alignment: .center, spacing: 0) {
             HStack(spacing: 12) {
                 ChannelTile(channel: channel)
@@ -370,8 +339,4 @@ private struct ProgrammeBlock: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
-}
-
-#Preview {
-    LiveView().environment(AppModel())
 }

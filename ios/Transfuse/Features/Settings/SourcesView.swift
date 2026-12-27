@@ -9,7 +9,7 @@ struct SourcesView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
-    @State private var groups = MockData.integrationGroups
+    @State private var groups = SourcesView.rows
     @State private var importing: Integration?
     @State private var importMessage: String?
     @State private var playlistRow: Integration?
@@ -22,6 +22,25 @@ struct SourcesView: View {
     @State private var showsTVDB = false
     @State private var showsOpenSubtitles = false
     @State private var showsKeys = false
+
+    /// The sources the app supports. `display` fills in each one's real state.
+    private static let rows: [IntegrationGroup] = [
+        IntegrationGroup(label: "Media Sources", rows: [
+            Integration(name: "Jellyfin", detail: "", letter: "J", hue: 268, action: .connect, actionTitle: "Connect"),
+            Integration(name: "Diffuse", detail: "", letter: "T", hue: 165, action: .connect, actionTitle: "Connect"),
+            Integration(name: "Calibre", detail: "", letter: "C", hue: 30, action: .connect, actionTitle: "Connect"),
+            Integration(name: "Import M3U Playlist", detail: "Load channels from a .m3u / .m3u8 file or URL", letter: "M", hue: 30, action: .chooseFile, actionTitle: "Import"),
+        ]),
+        IntegrationGroup(label: "Metadata & Scrobbling", rows: [
+            Integration(name: "Trakt", detail: "Scrobble what you watch · watch history", letter: "Tk", hue: 12, action: .connect, actionTitle: "Connect"),
+            Integration(name: "TheTVDB", detail: "Series artwork & episode data for recordings", letter: "DB", hue: 150, action: .connect, actionTitle: "Set Up"),
+            Integration(name: "OpenSubtitles", detail: "Find subtitles for anything you play", letter: "OS", hue: 95, action: .connect, actionTitle: "Set Up"),
+            Integration(name: "API Keys", detail: "Keys for Trakt, TheTVDB and OpenSubtitles", letter: "K", hue: 220, action: .connect, actionTitle: "Edit"),
+        ]),
+        IntegrationGroup(label: "Network & Privacy", rows: [
+            Integration(name: "VPN Exits", detail: "Route individual streams through a VPN location", letter: "V", hue: 205, action: .connect, actionTitle: "Set Up"),
+        ]),
+    ]
 
     var body: some View {
         if embedded {
@@ -347,14 +366,6 @@ struct SourcesView: View {
         case Self.playlistRowName: playlistRow = row; return
         default: break
         }
-        switch row.action {
-        case .connected: break
-        case .connect:
-            // Placeholder for the OAuth / API-key flow.
-            markConnected(row.id, detail: row.detail)
-        case .chooseFile:
-            importing = row
-        }
     }
 
     private func markConnected(_ id: Integration.ID, detail: String) {
@@ -428,6 +439,15 @@ private struct IntegrationRow: View {
     }
 }
 
-#Preview {
-    SourcesView().environment(AppModel())
+/// Shows only the icon when space is tight.
+struct AdaptiveLabelStyle: LabelStyle {
+    var iconOnly: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        if iconOnly {
+            configuration.icon
+        } else {
+            HStack(spacing: 6) { configuration.icon; configuration.title }
+        }
+    }
 }

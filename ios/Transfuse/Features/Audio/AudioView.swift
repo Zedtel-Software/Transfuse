@@ -27,13 +27,18 @@ struct AudioView: View {
                     }
                     .padding(.horizontal, 20)
 
-                    if segment != .radio {
+                    if segment != .radio && model.audio.hasQueue {
                         NowPlayingStrip().padding(.horizontal, 20)
                     }
 
                     switch segment {
                     case .music:
-                        if model.jellyfin.isConnected { jellyfinMusic } else { music }
+                        if model.jellyfin.isConnected {
+                            jellyfinMusic
+                        } else {
+                            ContentUnavailableView("No music yet", systemImage: "music.note",
+                                                   description: Text("Connect Jellyfin in Settings, under Sources & Integrations."))
+                        }
                     case .podcasts: PodcastsSection()
                     case .radio: RadioSection()
                     }
@@ -44,15 +49,12 @@ struct AudioView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         NavigationLink(value: AudioRoute.equalizer) { Label("Equalizer", systemImage: "slider.vertical.3") }
-                        NavigationLink(value: AudioRoute.tuner) { Label("Tune Your Taste", systemImage: "hand.thumbsup") }
-                        NavigationLink(value: AudioRoute.coverFlow) { Label("Cover Flow", systemImage: "square.stack.3d.forward.dottedline") }
                     } label: { Image(systemName: "slider.horizontal.3") }
                         .accessibilityLabel("Audio tools")
                 }
             }
             .tabChrome()
             .liveDestinations()
-            .navigationDestination(for: Playlist.self) { PlaylistDetailView(playlist: $0) }
             .task(id: model.jellyfin.isConnected) { await model.jellyfin.refreshMusic() }
             .refreshable { await model.jellyfin.refreshMusic() }
             .sheet(isPresented: $creatingPlaylist) { AddToPlaylistSheet(items: []) }
@@ -156,80 +158,6 @@ struct AudioView: View {
         }
     }
 
-    @ViewBuilder private var music: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                NavigationLink(value: AudioRoute.playlist(MockData.playlists[0])) { ShelfChip(title: "Playlists", systemImage: "music.note.list") }
-                NavigationLink(value: AudioRoute.smartPlaylist) { ShelfChip(title: "Smart Playlist", systemImage: "sparkles") }
-                NavigationLink(value: AudioRoute.coverFlow) { ShelfChip(title: "Cover Flow", systemImage: "square.stack.3d.forward.dottedline") }
-                NavigationLink(value: AudioRoute.artist) { ShelfChip(title: "Marah Vane", systemImage: "person.crop.circle") }
-                NavigationLink(value: AudioRoute.tuner) { ShelfChip(title: "Tune Your Taste", systemImage: "hand.thumbsup") }
-                NavigationLink(value: AudioRoute.equalizer) { ShelfChip(title: "Equalizer", systemImage: "slider.vertical.3") }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 20)
-        }
-
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Made For You").font(.zed(22, .heavy)).tracking(-0.5).foregroundStyle(Palette.textPrimary)
-            Text("Mixes refreshed daily from your listening").font(.zed(13)).foregroundStyle(Palette.textSecondary)
-        }
-        .padding(.horizontal, 20)
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: 16) {
-                ForEach(MockData.madeForYou) { mix in
-                    Button { model.showsAudioPlayer = true } label: { MixCard(mix: mix, owner: model.profileName) }
-                        .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 20)
-        }
-        .scrollClipDisabled()
-
-        Rail(title: "Because you listened to Marah Vane", items: MockData.becauseYouListened, spacing: 16) { album in
-            Button { model.showsAudioPlayer = true } label: { AlbumCard(album: album) }
-                .buttonStyle(.plain)
-        }
-        if model.jellyfin.isConnected && !model.jellyfin.albums.isEmpty {
-            Rail(title: "Your Albums", tag: model.jellyfin.serverName?.uppercased(), items: model.jellyfin.albums, spacing: 18) { album in
-                NavigationLink(value: AudioRoute.jellyfinAlbum(album)) { AlbumCard(album: model.jellyfin.album(album)) }
-                    .buttonStyle(.plain)
-            }
-        } else {
-            Rail(title: "Your Albums", items: MockData.albums, spacing: 18) { album in
-                Button { model.showsAudioPlayer = true } label: { AlbumCard(album: album) }
-                    .buttonStyle(.plain)
-            }
-        }
-        Rail(title: "Playlists", items: MockData.playlists, spacing: 16) { playlist in
-            NavigationLink(value: AudioRoute.playlist(playlist)) {
-                AlbumCard(album: Album(title: playlist.title, artist: "\(playlist.count) tracks", hue: playlist.hue))
-            }
-            .buttonStyle(.plain)
-        }
-        podcastRail
-    }
-
-    private var podcastRail: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Text("Podcasts").font(.zSection).foregroundStyle(Palette.textPrimary)
-                OutlineTag(text: "FOLLOWING", tint: Palette.success)
-            }
-            .padding(.horizontal, 20)
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 16) {
-                    ForEach(MockData.podcasts) { episode in
-                        Button { model.showsPodcastPlayer = true } label: { PodcastCard(episode: episode) }
-                            .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 20)
-            }
-            .scrollClipDisabled()
-        }
-    }
-
 }
 
 struct MixCard: View {
@@ -294,60 +222,6 @@ struct NowPlayingStrip: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
         .contentShape(Rectangle())
         .onTapGesture { model.openNowPlaying() }
-    }
-}
-
-struct PodcastCard: View {
-    var episode: PodcastEpisode
-    var fullWidth = false
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 13) {
-            ArtPlaceholder(cornerRadius: 11, hue: 190).frame(width: 60, height: 60)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(episode.show).font(.zed(14.5, .semibold)).lineLimit(1).foregroundStyle(Palette.textPrimary)
-                Text(episode.episode).font(.zCaption).lineLimit(1).foregroundStyle(Palette.textSecondary)
-                Spacer(minLength: 6)
-                HStack(spacing: 8) {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 8))
-                        .frame(width: 22, height: 22)
-                        .overlay(Circle().strokeBorder(Palette.textTertiary, lineWidth: 1.5))
-                    Text(episode.length).font(.zed(11.5)).monospacedDigit().foregroundStyle(Palette.textSecondary)
-                    if episode.progress > 0 {
-                        ProgressTrack(value: episode.progress, height: 3).frame(maxWidth: 60)
-                    }
-                }
-                .foregroundStyle(Palette.textPrimary)
-            }
-            if fullWidth { Spacer(minLength: 0) }
-        }
-        .frame(height: 60)
-        .padding(13)
-        .frame(width: fullWidth ? nil : 270, alignment: .leading)
-        .background(Palette.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
-        .accessibilityElement(children: .combine)
-    }
-}
-
-struct RadioCard: View {
-    var station: RadioStation
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ArtPlaceholder(hue: station.hue)
-                .aspectRatio(1.6, contentMode: .fit)
-                .overlay(alignment: .topLeading) { LiveBadge(compact: true).padding(9) }
-                .overlay(alignment: .bottomTrailing) {
-                    Label(station.listeners, systemImage: "headphones")
-                        .font(.zed(11, .semibold)).foregroundStyle(.white.opacity(0.85)).padding(9)
-                }
-            Text(station.name).font(.zCardTitle).lineLimit(1).foregroundStyle(Palette.textPrimary).padding(.top, 9)
-            Text(station.detail).font(.zCaption).lineLimit(1).foregroundStyle(Palette.textTertiary).padding(.top, 2)
-            Text(station.nowPlaying).font(.zed(12, .medium)).lineLimit(1).foregroundStyle(Palette.textSecondary).padding(.top, 2)
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 

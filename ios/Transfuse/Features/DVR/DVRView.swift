@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// DVR — Recordings (design 5a): storage meter, recordings grid, scheduled list.
-/// Shows the connected Diffuse; demo content until one is connected.
+/// Shows the connected Diffuse.
 struct DVRView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -11,7 +11,6 @@ struct DVRView: View {
     @State private var showsSchedule = false
     @State private var exporting: Recording?
     @State private var editingSeries: ServerSeries?
-    @State private var scheduled = MockData.scheduled
     @State private var failure: String?
 
     private var server: ServerConnection { model.server }
@@ -111,13 +110,13 @@ struct DVRView: View {
         }
     }
 
-    /// Why the screen shows demo content.
+    /// Why there is no server to show.
     private var statusNote: String {
         switch server.state {
         case .connecting: "· Connecting…"
         case .needsPassword: "· Sign in to your server"
         case .offline: "· Server offline"
-        default: "· Demo · Connect your server"
+        default: "· Connect your server"
         }
     }
 
@@ -125,7 +124,9 @@ struct DVRView: View {
         if live {
             liveGrid
         } else {
-            demoGrid
+            ContentUnavailableView("No server", systemImage: "record.circle",
+                                   description: Text("Connect a Diffuse server to see and schedule recordings."))
+                .frame(maxWidth: .infinity, minHeight: 220)
         }
     }
 
@@ -182,23 +183,6 @@ struct DVRView: View {
         }
     }
 
-    private var demoGrid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 18)], spacing: 18) {
-            ForEach(MockData.recordings) { recording in
-                Button {
-                    model.play(PlayableVideo(title: recording.title, subtitle: recording.subtitle, duration: 3600, position: 3600 * recording.progress))
-                } label: {
-                    RecordingCard(recording: recording)
-                }
-                .buttonStyle(.plain)
-                .contextMenu {
-                    Button { exporting = recording } label: { Label("Export…", systemImage: "square.and.arrow.up") }
-                    Button(role: .destructive) {} label: { Label("Delete", systemImage: "trash") }
-                }
-            }
-        }
-    }
-
     private var scheduledColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
             Eyebrow(text: "Scheduled").padding(.bottom, 16)
@@ -206,22 +190,16 @@ struct DVRView: View {
                 liveScheduled
                 SeriesListSection().padding(.top, 18)
             } else {
-                demoScheduled
+                Text("Nothing scheduled.").font(.zed(13)).foregroundStyle(Palette.textTertiary).padding(.vertical, 8)
             }
-            Button {
-                if live {
-                    showsSchedule = true
-                } else {
-                    scheduled.append(ScheduledRecording(title: "Midnight Frequency", channel: "Apex One", when: "Next Tue · 8:00", isSeries: true))
-                }
-            } label: {
+            Button { showsSchedule = true } label: {
                 Label("Schedule Recording", systemImage: "plus")
                     .font(.zed(14, .semibold))
                     .frame(maxWidth: .infinity)
                     .frame(height: 44)
             }
             .buttonStyle(.glass)
-            .disabled(live && server.channels.isEmpty)
+            .disabled(!live || server.channels.isEmpty)
             .padding(.top, 16)
         }
         .padding(20)
@@ -278,26 +256,6 @@ struct DVRView: View {
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private var demoScheduled: some View {
-            ForEach(scheduled) { item in
-                HStack(alignment: .top, spacing: 12) {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Palette.live.opacity(0.16))
-                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Palette.live.opacity(0.4), lineWidth: 1))
-                        .frame(width: 34, height: 34)
-                        .overlay(Circle().fill(Palette.live).frame(width: 11, height: 11))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.title).font(.zed(14, .semibold)).lineLimit(1).foregroundStyle(Palette.textPrimary)
-                        Text("\(item.channel) · \(item.when)").font(.zCaption).foregroundStyle(Palette.textSecondary)
-                        if item.isSeries { OutlineTag(text: "SERIES").padding(.top, 5) }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.vertical, 14)
-                .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 1) }
-                .accessibilityElement(children: .combine)
-            }
-    }
 }
 
 /// This device's own storage, in the decimal gigabytes Apple sells it by.
@@ -380,8 +338,4 @@ struct RecordingCard: View {
         }
         .accessibilityElement(children: .combine)
     }
-}
-
-#Preview {
-    NavigationStack { DVRView() }.environment(AppModel())
 }

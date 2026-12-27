@@ -314,113 +314,44 @@ struct ManageProfilesView: View {
     }
 }
 
-/// Kids library — "Riley's Zone" (design 14a): a brighter, walled-off home for kids profiles.
+/// Kids library (design 14a): only what Jellyfin rates for children.
 struct KidsHomeView: View {
-    enum KidsSection: String, CaseIterable, Identifiable {
-        case watch = "Watch", play = "Play", learn = "Learn"
-        var id: Self { self }
-    }
-
     @Environment(AppModel.self) private var model
-    @State private var section: KidsSection = .watch
 
-    private let kidAccent = Color.tile(hue: 30, brightness: 0.85)
+    private static let ratings: Set<String> = ["G", "TV-Y", "TV-Y7", "TV-G"]
+
+    private var titles: [JellyfinItem] {
+        (model.jellyfin.movies + model.jellyfin.shows).filter { Self.ratings.contains($0.officialRating ?? "") }
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ZStack(alignment: .bottomLeading) {
-                        LinearGradient(colors: [Color.tile(hue: 30, brightness: 0.62), Color.tile(hue: 330, brightness: 0.48), Color.tile(hue: 265, brightness: 0.42)], startPoint: .topLeading, endPoint: .trailing)
-                            .overlay { Stripes(spacing: 20) }
-                            .frame(minHeight: 420)
-                        LinearGradient(colors: [Color(hex: 0x171232), .clear], startPoint: .bottom, endPoint: .center).frame(minHeight: 420)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text("⭐ Featured for \(model.profileName)")
-                                .font(.zed(13, .bold))
-                                .padding(.horizontal, 14).padding(.vertical, 6)
-                                .background(.black.opacity(0.3), in: Capsule())
-                                .overlay(Capsule().strokeBorder(.white.opacity(0.2), lineWidth: 1))
-                                .padding(.bottom, 14)
-                            Text("Comet & the\nCloud Kingdom").font(.zed(40, .heavy)).tracking(-1.2)
-                            Text("Join Comet on a bouncy adventure above the clouds. Ages 4+ · 8 episodes.")
-                                .font(.zed(16)).foregroundStyle(.white.opacity(0.7)).padding(.top, 14)
-                                .frame(maxWidth: 480, alignment: .leading)
-                            HStack(spacing: 12) {
-                                Button { model.play(PlayableVideo(title: "Comet & the Cloud Kingdom", subtitle: "S1 · E3 · Kids", duration: 1320, position: 790)) } label: {
-                                    Label("Play", systemImage: "play.fill")
-                                        .font(.zed(16, .bold)).foregroundStyle(Color(hex: 0x1A1230))
-                                        .padding(.horizontal, 30).padding(.vertical, 13)
-                                        .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
-                                Button {} label: {
-                                    Label("My Shows", systemImage: "plus").font(.zed(16, .bold)).padding(.horizontal, 6).padding(.vertical, 5)
-                                }
-                                .buttonStyle(.glass)
-                            }
-                            .padding(.top, 22)
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 22)
+                if titles.isEmpty {
+                    ContentUnavailableView("Nothing for kids yet", systemImage: "face.smiling",
+                                           description: Text("Films and shows rated G, TV-Y, TV-Y7 or TV-G in Jellyfin show up here."))
                         .padding(.top, 120)
-                        .padding(.bottom, 10)
-                    }
-
-                    Text("Keep Watching 🍿").font(.zed(18, .heavy)).foregroundStyle(.white).padding(.horizontal, 22).padding(.top, 22).padding(.bottom, 13)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: 16) {
-                            ForEach(MockData.kidsShows) { show in
-                                Button { model.play(PlayableVideo(title: show.title, subtitle: show.subtitle, duration: 1320, position: 1320 * show.progress)) } label: {
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                            .fill(LinearGradient(colors: [Color.tile(hue: show.hue, brightness: 0.75), Color.tile(hue: show.hue - 20, brightness: 0.55)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                            .frame(width: 180, height: 180)
-                                            .overlay(alignment: .topLeading) { Text(show.emoji).font(.system(size: 40)).padding(12) }
-                                            .overlay(alignment: .bottom) { ThumbnailProgress(value: show.progress, tint: .white).frame(height: 5) }
-                                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                                            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 2))
-                                        Text(show.title).font(.zed(15, .bold)).lineLimit(1).foregroundStyle(.white).padding(.top, 10)
-                                        Text(show.subtitle).font(.zed(12.5)).foregroundStyle(.white.opacity(0.45)).padding(.top, 2)
-                                    }
-                                    .frame(width: 180, alignment: .leading)
-                                }
-                                .buttonStyle(.plain)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 16)], alignment: .leading, spacing: 18) {
+                        ForEach(titles) { item in
+                            if item.type == "Series" {
+                                NavigationLink(value: item) { PosterCard(movie: model.jellyfin.movie(item)) }.buttonStyle(.plain)
+                            } else {
+                                Button { model.playJellyfin(item) } label: { PosterCard(movie: model.jellyfin.movie(item)) }.buttonStyle(.plain)
                             }
                         }
-                        .padding(.horizontal, 22)
                     }
-                    Text("Safe content only · grown-up profiles need a PIN")
-                        .font(.zed(12)).foregroundStyle(.white.opacity(0.4))
-                        .frame(maxWidth: .infinity).padding(.vertical, 28)
+                    .padding(20)
                 }
             }
-            .ignoresSafeArea(edges: .top)
-            .background(RadialGradient(colors: [Color(hex: 0x2A2350), Color(hex: 0x171232), Color(hex: 0x0E0B22)], center: UnitPoint(x: 0.22, y: -0.08), startRadius: 50, endRadius: 900).ignoresSafeArea())
+            .navigationTitle("\(model.profileName)'s Zone")
+            .navigationDestination(for: JellyfinItem.self) { JellyfinItemDestination(item: $0) }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    HStack(spacing: 10) {
-                        ProfileAvatar(profile: model.activeProfile, size: 34)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text("\(model.profileName)'s Zone").font(.zed(15, .heavy))
-                            Text("Kids profile").font(.zed(10)).foregroundStyle(.white.opacity(0.5))
-                        }
-                    }
-                }
-                ToolbarItem(placement: .principal) {
-                    Picker("Section", selection: $section) {
-                        ForEach(KidsSection.allCases) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 220)
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { model.showsProfilePicker = true } label: { Image(systemName: "person.crop.circle") }
                         .accessibilityLabel("Switch profile")
                 }
             }
-            .environment(\.colorScheme, .dark)
-            .tint(kidAccent)
         }
     }
 }

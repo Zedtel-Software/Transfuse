@@ -27,9 +27,6 @@ struct RootView: View {
         .sheet(isPresented: $model.showsPodcastPlayer) {
             PodcastPlayerView()
         }
-        .fullScreenCover(item: $model.readingBook) { book in
-            ReaderView(book: book)
-        }
         .fullScreenCover(item: $model.openBook) { book in
             ShelfReaderView(book: book)
         }

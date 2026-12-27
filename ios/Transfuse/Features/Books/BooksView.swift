@@ -14,22 +14,11 @@ struct BooksView: View {
     @State private var shelf: Shelf = .reading
     @State private var showsCalibre = false
 
-    /// Real books once there's a library or anything on the shelf; the design sample otherwise.
-    private var isLive: Bool { model.calibre.baseURL != nil || !model.shelf.books.isEmpty }
-
     var body: some View {
         if embedded {
             content
         } else {
             NavigationStack { content.tabChrome() }
-        }
-    }
-
-    private var books: [Book] {
-        switch shelf {
-        case .reading, .discover: MockData.books.filter { $0.progress < 1 }
-        case .collections: MockData.books
-        case .finished: MockData.books.filter { $0.progress >= 1 }
         }
     }
 
@@ -44,22 +33,7 @@ struct BooksView: View {
                 .frame(maxWidth: 420)
                 .padding(.top, 14)
 
-                if isLive {
-                    LiveBooksShelf(shelf: shelf, showsCalibre: $showsCalibre).padding(.top, 26)
-                } else if shelf == .discover {
-                    BooksDiscover().padding(.top, 26)
-                } else {
-                    Text(shelf.rawValue).font(.zTitle2).tracking(-0.4).foregroundStyle(Palette.textPrimary).padding(.top, 26)
-                    Text("\(books.count) books · sorted by recent").font(.zed(13)).foregroundStyle(Palette.textTertiary).padding(.top, 6)
-
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 140, maximum: 220), spacing: 30)], alignment: .leading, spacing: 28) {
-                        ForEach(books) { book in
-                            Button { model.readingBook = book } label: { BookCover(book: book) }
-                                .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.top, 24)
-                }
+                LiveBooksShelf(shelf: shelf, showsCalibre: $showsCalibre).padding(.top, 26)
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 12)
@@ -201,86 +175,4 @@ struct ShelfBookCover: View {
         .accessibilityElement(children: .combine)
         .accessibilityValue(book.finished ? Text("Finished") : book.progress > 0 ? Text("\(Int(book.progress * 100)) percent read") : Text(""))
     }
-}
-
-/// Books — Discover / store (design 4a): Editors' Pick banner and New & Trending.
-struct BooksDiscover: View {
-    @State private var sampled: Set<UUID> = []
-    @State private var listed = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
-            ZStack(alignment: .leading) {
-                ArtPlaceholder(cornerRadius: 18, hue: 35)
-                LinearGradient(stops: [.init(color: Palette.readerPage.opacity(0.95), location: 0.3), .init(color: .clear, location: 0.85)], startPoint: .leading, endPoint: .trailing)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                VStack(alignment: .leading, spacing: 0) {
-                    Eyebrow(text: "Editors' Pick", color: Palette.reading).padding(.bottom, 12)
-                    Text("The Salt Road").font(.zed(34, .heavy)).tracking(-0.8).foregroundStyle(Palette.textPrimary).padding(.bottom, 10)
-                    Text("A cartographer retraces a trade route that no longer exists. New this week.")
-                        .font(.zed(15)).lineSpacing(3).foregroundStyle(Palette.textSecondary).padding(.bottom, 18)
-                    HStack(spacing: 10) {
-                        PrimaryButton(title: "Get Sample", systemImage: "book") {}
-                        GlassButton(title: listed ? "On Your List" : "Add to List", systemImage: listed ? "checkmark" : "plus") { listed.toggle() }
-                    }
-                }
-                .frame(maxWidth: 460, alignment: .leading)
-                .padding(.horizontal, 30)
-                .padding(.vertical, 24)
-            }
-            .frame(minHeight: 210)
-
-            VStack(alignment: .leading, spacing: 16) {
-                SectionHeader(title: "New & Trending")
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110, maximum: 170), spacing: 22)], alignment: .leading, spacing: 22) {
-                    ForEach(MockData.storeBooks) { book in
-                        VStack(alignment: .leading, spacing: 0) {
-                            ArtPlaceholder(cornerRadius: 10, hue: book.hue)
-                                .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                                .overlay(alignment: .leading) { Rectangle().fill(.white.opacity(0.14)).frame(width: 3) }
-                                .overlay(alignment: .topTrailing) {
-                                    if book.isNew {
-                                        Text("NEW").font(.mono(8.5, .bold)).tracking(1)
-                                            .foregroundStyle(Color(hex: 0x1A1409))
-                                            .padding(.horizontal, 6).padding(.vertical, 2)
-                                            .background(Palette.reading, in: RoundedRectangle(cornerRadius: 4))
-                                            .padding(8)
-                                    }
-                                }
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .shadow(color: .black.opacity(0.25), radius: 15, y: 14)
-                            Text(book.title).font(.zed(13, .semibold)).lineLimit(1).foregroundStyle(Palette.textPrimary).padding(.top, 10)
-                            Text(book.author).font(.zed(11.5)).lineLimit(1).foregroundStyle(Palette.textTertiary).padding(.top, 2)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-            }
-        }
-    }
-}
-
-struct BookCover: View {
-    var book: Book
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ArtPlaceholder(cornerRadius: 10, hue: 40)
-                .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                .overlay(alignment: .leading) { Rectangle().fill(.white.opacity(0.14)).frame(width: 3) }
-                .overlay(alignment: .bottom) {
-                    if book.progress > 0 { ThumbnailProgress(value: book.progress, tint: Palette.reading) }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .shadow(color: .black.opacity(0.25), radius: 17, y: 16)
-            Text(book.title).font(.zCardTitle).lineLimit(1).foregroundStyle(Palette.textPrimary).padding(.top, 11)
-            Text(book.author).font(.zCaption).lineLimit(1).foregroundStyle(Palette.textTertiary).padding(.top, 2)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(book.progress > 0 ? Text("\(Int(book.progress * 100)) percent read") : Text(""))
-    }
-}
-
-#Preview {
-    BooksView().environment(AppModel())
 }

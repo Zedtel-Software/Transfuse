@@ -9,42 +9,32 @@ enum AppTab: Hashable {
 @Observable
 final class AppModel {
     var selectedTab: AppTab = .home
-    var profileName = "Alex" {
-        didSet { syncServerProfile() }
+    var profileName = UserDefaults.standard.string(forKey: "profileName") ?? "Me" {
+        didSet {
+            UserDefaults.standard.set(profileName, forKey: "profileName")
+            syncServerProfile()
+        }
     }
 
     /// Video shown in the full-screen player.
     var playingVideo: PlayableVideo?
-    /// Real audio (Jellyfin music, …). Until something is queued, the design's demo track shows.
+    /// Real audio (Jellyfin music, …).
     let audio = AudioPlayer()
-    private var demoTrack: Track = MockData.nowPlayingTrack
-    private var demoPosition: TimeInterval = 98
-    private var demoPlaying = true
-
     /// Audio now playing (drives the mini player and the Now Playing screens).
     var nowPlaying: Track {
-        get {
-            guard var track = audio.current?.track else { return demoTrack }
-            if audio.duration > 0 { track.duration = audio.duration }
-            return track
-        }
-        set { demoTrack = newValue }
+        guard var track = audio.current?.track else { return Track(title: "Nothing playing", artist: "", album: "", duration: 0) }
+        if audio.duration > 0 { track.duration = audio.duration }
+        return track
     }
 
     var audioPosition: TimeInterval {
-        get { audio.hasQueue ? audio.position : demoPosition }
-        set { if audio.hasQueue { audio.seek(to: newValue) } else { demoPosition = newValue } }
+        get { audio.position }
+        set { audio.seek(to: newValue) }
     }
 
     var isAudioPlaying: Bool {
-        get { audio.hasQueue ? audio.isPlaying : demoPlaying }
-        set {
-            if audio.hasQueue {
-                if newValue { audio.play() } else { audio.pause() }
-            } else {
-                demoPlaying = newValue
-            }
-        }
+        get { audio.isPlaying }
+        set { if newValue { audio.play() } else { audio.pause() } }
     }
 
     var showsAudioPlayer = false
@@ -236,11 +226,11 @@ final class AppModel {
     /// The heart in Now Playing: a Jellyfin favourite for Jellyfin songs, the demo likes otherwise.
     var isNowPlayingLiked: Bool {
         if let item = audio.currentJellyfinItem { return jellyfin.isFavorite(item) }
-        return likedTracks.contains(nowPlaying.title)
+        return false
     }
 
     func toggleNowPlayingLike() {
-        guard let item = audio.currentJellyfinItem else { return toggleLike(nowPlaying.title) }
+        guard let item = audio.currentJellyfinItem else { return }
         Task {
             do { try await jellyfin.toggleFavorite(item) } catch { playbackError = error.localizedDescription }
         }
@@ -258,7 +248,6 @@ final class AppModel {
         showsAudioPlayer = true
     }
 
-    var readingBook: Book?
     var showsSettings = false
 
     let sleep = SleepTimer()
@@ -269,19 +258,16 @@ final class AppModel {
 
     // MARK: Live TV
 
+    var favorites: [FavoriteChannel] = AppModel.savedFavorites() {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(favorites), forKey: "favoriteChannels") }
+    }
     var showsMultiview = false
     var showsRemote = false
-    /// Multiview setting: promoting a feed also moves audio to it (design 19a).
-    var audioFollowsMain = true
-    var duckOthers = true
-    var favorites = MockData.favorites
-    var recordingSeries: Set<String> = []
     /// Smart Skip kinds that are skipped without asking. Off by default so the Skip buttons show.
     var autoSkip: Set<SkipSegment.Kind> = []
 
     // MARK: Audio
 
-    var likedTracks: Set<String> = ["Harbor Lights", "Amber Route"]
     var eqEnabled = true
     var eqPresetName = "Custom"
     var eqBands: [Double] = [3, 5, 2, -1, 0, 2, 4, 3, 1, -2]
@@ -297,19 +283,29 @@ final class AppModel {
         eqPresetName = "Custom"
     }
 
-    func toggleLike(_ title: String) {
-        if likedTracks.contains(title) { likedTracks.remove(title) } else { likedTracks.insert(title) }
-    }
-
     // MARK: Profiles
 
-    var profiles = MockData.profiles
+    var profiles: [Profile] = AppModel.savedProfiles() {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(profiles), forKey: "profiles") }
+    }
     /// Shown on launch and from Settings › Switch Profile.
-    var showsProfilePicker = true
+    var showsProfilePicker = AppModel.savedProfiles().count > 1
     var pendingPINProfile: Profile?
 
-    var activeProfile: Profile { profiles.first { $0.name == profileName } ?? profiles[0] }
+    var activeProfile: Profile { profiles.first { $0.name == profileName } ?? profiles.first ?? Self.firstProfile }
     var isKidsMode: Bool { activeProfile.isKid }
+
+    private static func savedFavorites() -> [FavoriteChannel] {
+        let data = UserDefaults.standard.data(forKey: "favoriteChannels")
+        return data.flatMap { try? JSONDecoder().decode([FavoriteChannel].self, from: $0) } ?? []
+    }
+
+    private static let firstProfile = Profile(name: "Me", role: "Owner", hue: 165, isKid: false, hasPIN: false)
+
+    private static func savedProfiles() -> [Profile] {
+        let saved = UserDefaults.standard.data(forKey: "profiles").flatMap { try? JSONDecoder().decode([Profile].self, from: $0) }
+        return saved?.isEmpty == false ? saved! : [firstProfile]
+    }
 
     /// Push notifications from the Diffuse server.
     let push = PushNotifications.shared
@@ -348,13 +344,49 @@ final class AppModel {
 
     func play(_ video: PlayableVideo) { playingVideo = video }
 
+    // MARK: Recording what's on
+
+    /// The guide channel and programme behind a live video.
+    private func onAir(_ video: PlayableVideo) -> (Channel, Programme)? {
+        guard let id = video.liveSession?.channelId,
+              let channel = liveChannels.first(where: { $0.serverID == id }),
+              let programme = channel.now, programme.serverID != nil else { return nil }
+        return (channel, programme)
+    }
+
+    func canRecord(_ video: PlayableVideo) -> Bool { onAir(video) != nil }
+
+    func isRecording(_ video: PlayableVideo) -> Bool {
+        guard case let (_, programme)? = onAir(video), let id = programme.serverID else { return false }
+        return server.recordingForProgramme(id) != nil
+    }
+
+    /// Schedules the programme on now with the server, or cancels it.
+    func toggleRecording(_ video: PlayableVideo) {
+        guard case let (channel, programme)? = onAir(video), let id = programme.serverID else {
+            liveError = "The guide has nothing to record for this channel right now."
+            return
+        }
+        Task {
+            do {
+                if let recording = server.recordingForProgramme(id) {
+                    if recording.status == .recording { try await server.stop(recording.id) } else { try await server.cancel(recording.id) }
+                } else {
+                    try await server.record(programme, on: channel)
+                }
+            } catch {
+                liveError = error.localizedDescription
+            }
+        }
+    }
+
     // MARK: Live TV source
 
-    /// The connected server's channels and guide, or the design's demo lineup.
+    /// The connected server's channels and guide.
     var usesServerLiveTV: Bool { server.isConnected && !server.lineup.isEmpty }
-    var liveChannels: [Channel] { usesServerLiveTV ? server.lineup : MockData.channels }
-    var featuredChannel: Channel { liveChannels.first ?? MockData.featuredLive }
-    var guideTimes: [String] { usesServerLiveTV ? server.lineupTimes : MockData.guideTimes }
+    var liveChannels: [Channel] { usesServerLiveTV ? server.lineup : [] }
+    var featuredChannel: Channel? { liveChannels.first }
+    var guideTimes: [String] { usesServerLiveTV ? server.lineupTimes : [] }
 
     /// Channel being tuned on the server (the player opens once video is ready).
     var tuningChannel: String?
@@ -381,10 +413,7 @@ final class AppModel {
     }
 
     func watchLive(_ channel: Channel) {
-        guard channel.serverID != nil else {
-            playingVideo = MockData.playable(for: channel)
-            return
-        }
+        guard channel.serverID != nil else { return }
         guard tuningChannel == nil else { return }
         tuningChannel = channel.name
         Task {

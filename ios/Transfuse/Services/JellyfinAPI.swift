@@ -813,3 +813,43 @@ struct JellyfinAPI: Sendable {
         return posterURL(item, maxWidth: maxWidth)
     }
 }
+
+// MARK: - Remote control
+
+/// Another Jellyfin player this account can control, and what it's playing.
+struct JellyfinSession: Decodable, Identifiable, Sendable {
+    struct PlayState: Decodable, Sendable {
+        var positionTicks: Int64?
+        var isPaused: Bool?
+    }
+    var id: String
+    var deviceId: String?
+    var deviceName: String?
+    var client: String?
+    var supportsRemoteControl: Bool?
+    var nowPlayingItem: JellyfinItem?
+    var playState: PlayState?
+
+    var position: TimeInterval { Double(playState?.positionTicks ?? 0) / 10_000_000 }
+}
+
+extension JellyfinAPI {
+    /// Players that accept commands, without this one.
+    func remoteSessions() async throws -> [JellyfinSession] {
+        var query = [URLQueryItem(name: "activeWithinSeconds", value: "960")]
+        if let userID { query.append(URLQueryItem(name: "controllableByUserId", value: userID)) }
+        let sessions: [JellyfinSession] = try await get("/Sessions", query: query)
+        return sessions.filter { $0.supportsRemoteControl == true && $0.deviceId != deviceID }
+    }
+
+    /// PlayPause, Stop, NextTrack, PreviousTrack or Seek.
+    func control(session id: String, _ command: String, seekTo: TimeInterval? = nil) async throws {
+        let query = seekTo.map { [URLQueryItem(name: "seekPositionTicks", value: String(Int64($0 * 10_000_000)))] } ?? []
+        _ = try await send(request("POST", "/Sessions/\(id)/Playing/\(command)", query: query))
+    }
+
+    /// VolumeUp, VolumeDown or ToggleMute.
+    func command(session id: String, _ command: String) async throws {
+        _ = try await send(request("POST", "/Sessions/\(id)/Command/\(command)"))
+    }
+}

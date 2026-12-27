@@ -8,9 +8,6 @@ struct TransfuseApp: App {
 
     init() {
         let model = AppModel()
-        #if DEBUG
-        DebugLaunch.configure(model)
-        #endif
         _model = State(initialValue: model)
         // Play recordings' sound with the silent switch on, and keep audio going in the background.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
@@ -45,15 +42,7 @@ struct TransfuseApp: App {
     }
 
     @ViewBuilder private var content: some View {
-        #if DEBUG
-        if let screen = DebugLaunch.screen {
-            DebugScreenView(name: screen)
-        } else {
-            RootView()
-        }
-        #else
         RootView()
-        #endif
     }
 }
 

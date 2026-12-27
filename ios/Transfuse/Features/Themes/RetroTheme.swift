@@ -148,11 +148,16 @@ struct RetroLegend: View {
 /// selected programme to watch.
 struct RetroGuideView: View {
     @Environment(AppModel.self) private var model
-    @State private var selected = 2
+    @State private var selected = 0
     @State private var favoritesOnly = false
 
     private var palette: RetroPalette { .current }
-    private var rows: [RetroRow] { MockData.retroRows }
+    private var rows: [Channel] {
+        guard favoritesOnly else { return model.liveChannels }
+        let keys = Set(model.favorites.map(\.key))
+        return model.liveChannels.filter { keys.contains($0.key) }
+    }
+    private var current: Channel? { rows.indices.contains(selected) ? rows[selected] : rows.first }
 
     var body: some View {
         GeometryReader { geo in
@@ -169,8 +174,8 @@ struct RetroGuideView: View {
                     .padding(4)
                 }
                 RetroLegend(palette: palette, hint: compact ? "Tap row · tap show to watch" : "PAGE ▲▼  ·  DAY ◀▶  ·  ◀ REW to start",
-                            onRecord: { model.recordingSeries.insert(rows[selected].programmes.last?.title ?? "") },
-                            onInfo: { model.watchLive(MockData.featuredLive) },
+                            onRecord: { record() },
+                            onInfo: { if let current { model.watchLive(current) } },
                             onFav: { favoritesOnly.toggle() })
             }
             .background(LinearGradient(colors: [palette.backgroundTop, palette.backgroundBottom], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
@@ -182,7 +187,8 @@ struct RetroGuideView: View {
     private func banner(compact: Bool) -> some View {
         GeometryReader { geo in
             ZStack(alignment: .topLeading) {
-                VideoSurface(isLive: true, hue: palette.hue + 25)
+                LinearGradient(colors: [palette.backgroundTop, palette.backgroundBottom], startPoint: .top, endPoint: .bottom)
+                    .overlay { if let current { ChannelTile(channel: current, size: compact ? 90 : 150) } }
                     .frame(width: geo.size.width * 0.52)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .overlay(alignment: .topTrailing) {
@@ -202,7 +208,7 @@ struct RetroGuideView: View {
                 VStack(spacing: compact ? 8 : 14) {
                     PalePill {
                         VStack(spacing: 1) {
-                            Text("Sat 22/10").font(RetroPalette.font(compact ? 13 : 16))
+                            Text(Date.now, format: .dateTime.weekday().day().month()).font(RetroPalette.font(compact ? 13 : 16))
                             Text(Date.now, format: .dateTime.hour().minute()).font(RetroPalette.font(compact ? 13 : 16))
                         }
                     }
@@ -218,7 +224,7 @@ struct RetroGuideView: View {
                     PalePill {
                         HStack(spacing: 14) {
                             Button { step(-1) } label: { Text("‹").foregroundStyle(Color(hex: 0x6A64A0)) }.accessibilityLabel("Previous channel")
-                            Text(rows[selected].number).font(RetroPalette.font(compact ? 15 : 18))
+                            Text(current?.number ?? "").font(RetroPalette.font(compact ? 15 : 18))
                             Button { step(1) } label: { Text("›").foregroundStyle(Color(hex: 0x6A64A0)) }.accessibilityLabel("Next channel")
                         }
                         .font(RetroPalette.font(compact ? 15 : 18))
@@ -234,8 +240,8 @@ struct RetroGuideView: View {
 
     private func timeHeader(compact: Bool) -> some View {
         HStack(spacing: 0) {
-            Text("Sat 22/10").foregroundStyle(RetroPalette.gold).frame(width: compact ? 104 : 150, alignment: .leading).padding(.leading, 14)
-            ForEach(compact ? ["9:30 pm", "10:00 pm"] : ["9:30 pm", "10:00 pm", "10:30 pm"], id: \.self) { time in
+            Text(Date.now, format: .dateTime.weekday().day().month()).foregroundStyle(RetroPalette.gold).frame(width: compact ? 104 : 150, alignment: .leading).padding(.leading, 14)
+            ForEach(Array(model.guideTimes.prefix(compact ? 2 : 3).enumerated()), id: \.offset) { _, time in
                 Text(time)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 14)
@@ -252,14 +258,14 @@ struct RetroGuideView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(palette.banner).frame(height: 2) }
     }
 
-    private func guideRow(_ row: RetroRow, index: Int, compact: Bool) -> some View {
+    private func guideRow(_ row: Channel, index: Int, compact: Bool) -> some View {
         let isSelected = index == selected
         return HStack(spacing: 4) {
             Button { withAnimation(.snappy) { selected = index } } label: {
                 HStack(spacing: 9) {
                     VStack(spacing: 0) {
                         Text(row.number).font(RetroPalette.font(17)).foregroundStyle(Color(hex: 0x1A1830))
-                        Text(row.callSign).font(RetroPalette.font(10)).foregroundStyle(RetroPalette.paleSub)
+                        Text(row.initials).font(RetroPalette.font(10)).foregroundStyle(RetroPalette.paleSub)
                     }
                     Spacer(minLength: 0)
                     Text("›").font(RetroPalette.font(16)).foregroundStyle(Color(hex: 0x7A75A0))
@@ -271,7 +277,7 @@ struct RetroGuideView: View {
                 .shadow(color: .black.opacity(0.35), radius: 2, y: 2)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Channel \(row.number) \(row.callSign)")
+            .accessibilityLabel("Channel \(row.label)")
 
             GeometryReader { geo in
                 let total = row.programmes.reduce(0) { $0 + $1.weight }
@@ -287,10 +293,10 @@ struct RetroGuideView: View {
         .frame(height: 58)
     }
 
-    private func programmeCell(_ cell: RetroRow.Cell, row: RetroRow, index: Int, isSelected: Bool, compact: Bool) -> some View {
+    private func programmeCell(_ cell: Programme, row: Channel, index: Int, isSelected: Bool, compact: Bool) -> some View {
         Button {
             if isSelected {
-                model.play(PlayableVideo(title: cell.title, subtitle: "\(row.number) \(row.callSign) · Live", isLive: true, duration: 3600, position: 1580, programmeStart: "10:00"))
+                model.watchLive(row)
             } else {
                 withAnimation(.snappy) { selected = index }
             }
@@ -313,7 +319,15 @@ struct RetroGuideView: View {
     }
 
     private func step(_ delta: Int) {
+        guard !rows.isEmpty else { return }
         withAnimation(.snappy) { selected = (selected + delta + rows.count) % rows.count }
+    }
+
+    private func record() {
+        guard let current, let programme = current.now else { return }
+        Task {
+            do { try await model.server.record(programme, on: current) } catch { model.liveError = error.localizedDescription }
+        }
     }
 }
 
@@ -326,23 +340,28 @@ struct RetroLivePlayer: View {
     var video: PlayableVideo
     @Binding var position: TimeInterval
     var liveEdge: TimeInterval
+    var engine: PlaybackEngine?
     var onClose: () -> Void
 
     @Environment(AppModel.self) private var model
-    @State private var tuned = 1
 
     private var palette: RetroPalette { .current }
-    private var surf: [(number: String, callSign: String, now: String)] { MockData.surfList }
-    private var title: String { tuned == 1 ? video.title : surf[tuned].now }
-    private var flagNumber: String { surf[tuned].number }
-    private var flagCall: String { surf[tuned].callSign }
+    private var surf: [Channel] { model.liveChannels }
+    private var channel: Channel? {
+        surf.first { $0.serverID == video.liveSession?.channelId }
+    }
+    private var title: String { video.title }
+    private var flagNumber: String { channel?.number ?? "" }
+    private var flagCall: String { channel?.initials ?? "" }
 
     var body: some View {
         GeometryReader { geo in
             let compact = geo.size.width < 600
             ZStack(alignment: .bottom) {
-                VideoSurface(isLive: true, fullBleed: true, hue: palette.hue + 25).ignoresSafeArea()
-                    .onTapGesture {}
+                Group {
+                    if let engine { PlayerLayerView(player: engine.player) } else { Color.black }
+                }
+                .ignoresSafeArea()
 
                 LinearGradient(stops: [.init(color: palette.banner, location: 0), .init(color: palette.banner.opacity(0.92), location: 0.3), .init(color: .clear, location: 0.6)], startPoint: .bottom, endPoint: .top)
                     .ignoresSafeArea()
@@ -366,7 +385,7 @@ struct RetroLivePlayer: View {
                     channelSurf
                     infoBanner(compact: compact)
                     RetroLegend(palette: palette, hint: compact ? "◀ REW · CH ▲▼" : "◀ REW to start  ·  ▶❚❚ PLAY/PAUSE  ·  CH ▲▼",
-                                onRecord: { model.recordingSeries.insert(title) },
+                                onRecord: { model.toggleRecording(video) },
                                 onFav: { },
                                 onPVR: { position = 0 })
                 }
@@ -404,16 +423,16 @@ struct RetroLivePlayer: View {
                 .padding(.leading, 18)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(Array(surf.enumerated()), id: \.offset) { index, channel in
-                        let on = index == tuned
-                        Button { withAnimation(.snappy) { tuned = index } } label: {
+                    ForEach(surf) { channel in
+                        let on = channel.serverID == video.liveSession?.channelId
+                        Button { model.watchLive(channel) } label: {
                             HStack(spacing: 10) {
                                 VStack(spacing: 0) {
                                     Text(channel.number).font(RetroPalette.font(16))
-                                    Text(channel.callSign).font(RetroPalette.font(9)).foregroundStyle(on ? Color(hex: 0x4A4770) : palette.dimText)
+                                    Text(channel.initials).font(RetroPalette.font(9)).foregroundStyle(on ? Color(hex: 0x4A4770) : palette.dimText)
                                 }
                                 .frame(width: 40)
-                                Text(channel.now).font(RetroPalette.font(13)).lineLimit(1)
+                                Text(channel.now?.title ?? channel.name).font(RetroPalette.font(13)).lineLimit(1)
                                 Spacer(minLength: 0)
                             }
                             .foregroundStyle(on ? Color(hex: 0x1A1830) : palette.text)
@@ -447,7 +466,7 @@ struct RetroLivePlayer: View {
                     VStack(alignment: .leading, spacing: compact ? 6 : 14) {
                         RetroLogo(palette: palette, size: compact ? 15 : 20)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("\(flagNumber) \(flagCall)  \(Text("DRAMA · TV-MA · HD").font(RetroPalette.font(11, bold: false)).foregroundStyle(palette.dimText))")
+                            Text("\(flagNumber) \(flagCall)  \(Text(channel?.category.uppercased() ?? "").font(RetroPalette.font(11, bold: false)).foregroundStyle(palette.dimText))")
                                 .font(RetroPalette.font(13)).foregroundStyle(palette.subText)
                             Text(title).font(RetroPalette.font(compact ? 24 : 32)).foregroundStyle(.white).lineLimit(1)
                                 .shadow(color: .black.opacity(0.6), radius: 2, y: 2)
@@ -462,7 +481,7 @@ struct RetroLivePlayer: View {
             if compact { nowNext.padding(.horizontal, 18) }
 
             HStack(spacing: 14) {
-                Text("10:00").font(RetroPalette.font(11, bold: false)).monospacedDigit()
+                Text(video.programmeStart ?? "").font(RetroPalette.font(11, bold: false)).monospacedDigit()
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.16))
@@ -475,7 +494,7 @@ struct RetroLivePlayer: View {
                     })
                 }
                 .frame(height: 8)
-                Text("11:00").font(RetroPalette.font(11, bold: false)).monospacedDigit()
+                Text("LIVE").font(RetroPalette.font(11, bold: false))
                 Button { position = 0 } label: {
                     Label("REW to start", systemImage: "clock.arrow.circlepath")
                         .font(RetroPalette.font(12))
@@ -495,9 +514,11 @@ struct RetroLivePlayer: View {
 
     private var nowNext: some View {
         VStack(spacing: 7) {
-            nowNextRow(label: "● NOW", labelColor: RetroPalette.gold, title: title, time: "10:00–11:00", strong: true)
-            nowNextRow(label: "NEXT ▸", labelColor: palette.dimText, title: "The Wire", time: "11:00", strong: false)
-                .opacity(0.85)
+            nowNextRow(label: "● NOW", labelColor: RetroPalette.gold, title: title, time: channel?.now?.time ?? "", strong: true)
+            if let next = channel?.next {
+                nowNextRow(label: "NEXT ▸", labelColor: palette.dimText, title: next.title, time: next.time, strong: false)
+                    .opacity(0.85)
+            }
         }
     }
 
@@ -515,13 +536,4 @@ struct RetroLivePlayer: View {
         .background(.white.opacity(strong ? 0.06 : 0.03), in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(strong ? 0.12 : 0.08), lineWidth: 1))
     }
-}
-
-#Preview("Guide") {
-    RetroGuideView().environment(AppModel())
-}
-
-#Preview("Player", traits: .landscapeLeft) {
-    RetroLivePlayer(video: MockData.playable(for: MockData.featuredLive), position: .constant(1580), liveEdge: 2800) {}
-        .environment(AppModel())
 }

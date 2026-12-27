@@ -61,9 +61,6 @@ jobs:
             kind="$(echo "$rest" | sed -E 's/^ (error|warning): .*/\1/')"; msg="${rest#*: }"
             echo "::${kind} file=${file#$GITHUB_WORKSPACE/},line=${lineno}::${msg}"
           done
-      - name: Screenshot every screen in the Simulator
-        if: success()
-        run: scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/Transfuse.app "$RUNNER_TEMP/shots"
       - name: Start a Diffuse server with recordings
         run: scripts/server-fixture.sh "$RUNNER_TEMP/server"
       - name: Start Jellyfin with test media
@@ -100,28 +97,12 @@ jobs:
             echo "::error::${line}"
           done
           echo "--- server log"; tail -60 "$RUNNER_TEMP/server/server.log" || true
-      - name: Screenshot DVR screens with live server data
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          TF_SCREENS: "dvr server sources conflict providers export-server player-server live home library program-server player-live-server jellyfin series-jellyfin movie-jellyfin audio-jellyfin artist-jellyfin"
-          TF_ARGS: "-TFServer http://127.0.0.1:8000 -TFServerPassword ci-secret -TFJellyfin http://127.0.0.1:8096 -TFJellyfinUser alex -TFJellyfinPassword jelly-secret"
-          TF_TAG: "-live"
-          TF_DEVICES: "iphone ipad"
-          TF_WAIT: "9"
-        run: scripts/screenshots.sh build/Build/Products/Debug-iphonesimulator/Transfuse.app "$RUNNER_TEMP/shots"
       - name: Stop the Diffuse server
         if: always()
         run: |
           for f in server source http; do kill "$(cat "$RUNNER_TEMP/server/$f.pid" 2>/dev/null)" 2>/dev/null || true; done
           kill "$(cat "$RUNNER_TEMP/jellyfin/jellyfin.pid" 2>/dev/null)" 2>/dev/null || true
           cp "$RUNNER_TEMP/server/server.log" server.log 2>/dev/null || true
-      - name: Upload screenshots
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v6
-        with:
-          name: screenshots
-          path: ${{ runner.temp }}/shots
-          retention-days: 14
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v6

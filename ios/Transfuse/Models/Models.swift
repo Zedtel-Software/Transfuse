@@ -102,14 +102,6 @@ struct Track: Identifiable, Hashable {
     var jellyfinID: String? = nil
 }
 
-struct PodcastEpisode: Identifiable, Hashable {
-    let id = UUID()
-    var show: String
-    var episode: String
-    var length: String
-    var progress: Double
-}
-
 struct RadioStation: Identifiable, Hashable {
     let id = UUID()
     var name: String
@@ -117,14 +109,6 @@ struct RadioStation: Identifiable, Hashable {
     var nowPlaying: String
     var listeners: String
     var hue: Double
-}
-
-struct Book: Identifiable, Hashable {
-    let id = UUID()
-    var title: String
-    var author: String
-    var progress: Double
-    var chapter: String = ""
 }
 
 struct Integration: Identifiable, Hashable {

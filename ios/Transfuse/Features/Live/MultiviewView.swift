@@ -1,267 +1,152 @@
 import SwiftUI
 
-/// Multiview (design 17a–19a): one main feed + 4 PIPs = 5 streams. Tap a tile to promote it,
-/// tap its speaker to hear it. Whether audio follows a promoted feed is a setting.
+/// Up to four live channels at once, each with its own session on the server (and so its own
+/// tuner). Tap a tile to hear it.
 struct MultiviewView: View {
-    enum Layout: String, CaseIterable, Identifiable {
-        case focus = "1 + 4 (Focus)", grid = "2 × 2 Grid", sideBySide = "Side by Side"
-        var id: Self { self }
-        var detail: String {
-            switch self {
-            case .focus: "One main, four PIP"
-            case .grid: "Equal feeds"
-            case .sideBySide: "Up to 5 columns"
-            }
-        }
-        var systemImage: String {
-            switch self {
-            case .focus: "rectangle.inset.bottomleading.filled"
-            case .grid: "square.grid.2x2"
-            case .sideBySide: "rectangle.split.3x1"
-            }
-        }
+    private struct Tile: Identifiable {
+        var channel: Channel
+        var session: ServerLiveSession
+        var engine: PlaybackEngine
+        var id: String { channel.key }
     }
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var mainID = "apex"
-    @State private var audioID = "apex"
-    @State private var layout: Layout = .focus
-    @State private var showsOptions = false
+    @State private var tiles: [Tile] = []
+    @State private var audioID: String?
+    @State private var tuning = false
+    @State private var failure: String?
+    @State private var closed = false
 
-    private let feeds = MockData.multiviewFeeds
-    private var main: MultiviewFeed { feeds.first { $0.id == mainID } ?? feeds[0] }
-    private var others: [MultiviewFeed] { feeds.filter { $0.id != mainID } }
-    private var audioFeed: MultiviewFeed { feeds.first { $0.id == audioID } ?? feeds[0] }
+    private static let limit = 4
 
     var body: some View {
-        HStack(spacing: 0) {
-            stage
-            if sizeClass == .regular && showsOptions {
-                MultiviewOptions(layout: $layout, audioName: audioFeed.channel)
-                    .frame(width: 300)
-                    .transition(.move(edge: .trailing))
-            }
-        }
-        .background(Color.black.ignoresSafeArea())
-        .environment(\.colorScheme, .dark)
-        .statusBarHidden(true)
-        .sheet(isPresented: Binding(get: { showsOptions && sizeClass != .regular }, set: { showsOptions = $0 })) {
-            NavigationStack {
-                MultiviewOptions(layout: $layout, audioName: audioFeed.channel)
-                    .navigationTitle("Multiview Options")
-                    .navigationBarTitleDisplayMode(.inline)
-            }
-            .presentationDetents([.medium, .large])
-            .environment(\.colorScheme, .dark)
-        }
-    }
-
-    private var stage: some View {
-        GeometryReader { geo in
-            ZStack {
-                switch layout {
-                case .focus:
-                    tile(main, isMain: true).ignoresSafeArea()
-                    VStack {
-                        Spacer()
-                        audioStatus.padding(.bottom, 12)
-                        HStack(spacing: 14) {
-                            ForEach(others) { feed in
-                                tile(feed, isMain: false)
-                                    .frame(height: min(168, geo.size.width / 4 * 9 / 16 + 20))
-                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 1))
-                                    .shadow(color: .black.opacity(0.45), radius: 13, y: 10)
-                            }
-                        }
-                        .padding(.horizontal, 24)
-                        .padding(.bottom, 22)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                GlassCircleButton(systemImage: "xmark", size: 40, label: "Close Multiview") { dismiss() }
+                Spacer()
+                if tuning { ProgressView().tint(.white) }
+                Menu {
+                    ForEach(choices) { channel in
+                        Button(channel.label) { add(channel) }
                     }
-                case .grid:
-                    let columns = geo.size.width > geo.size.height ? 3 : 2
+                } label: {
+                    Label("Add Channel", systemImage: "plus").font(.zed(14, .semibold)).padding(.horizontal, 6).padding(.vertical, 5)
+                }
+                .buttonStyle(.glass)
+                .disabled(tiles.count >= Self.limit || tuning || choices.isEmpty)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+
+            if tiles.isEmpty {
+                ContentUnavailableView("No channels yet", systemImage: "rectangle.split.2x2",
+                                       description: Text("Add up to \(Self.limit) channels. Each one uses a tuner."))
+                    .frame(maxHeight: .infinity)
+            } else {
+                GeometryReader { geo in
+                    let columns = tiles.count == 1 ? 1 : (geo.size.width > geo.size.height || tiles.count > 2 ? 2 : 1)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: columns), spacing: 6) {
-                        ForEach(feeds) { feed in
-                            tile(feed, isMain: feed.id == mainID)
-                                .aspectRatio(16 / 9, contentMode: .fit)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        }
+                        ForEach(tiles) { tile in view(tile) }
                     }
                     .padding(6)
                     .frame(maxHeight: .infinity)
-                case .sideBySide:
-                    let vertical = geo.size.height > geo.size.width
-                    let stack = vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
-                    stack {
-                        ForEach(feeds) { feed in
-                            tile(feed, isMain: feed.id == mainID)
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
-                    }
-                    .padding(4)
                 }
-            }
-            .overlay(alignment: .top) { topBar.padding(.horizontal, 24).padding(.top, 14) }
-        }
-    }
-
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            GlassCircleButton(systemImage: "xmark", size: 40, label: "Close Multiview") { dismiss() }
-            if layout == .focus {
-                LiveBadge().fixedSize()
-                Text(main.channel)
-                    .font(.zed(14, .semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 13).padding(.vertical, 6)
-                    .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 9))
-                if sizeClass == .regular {
-                    Text(main.title).font(.zed(15, .semibold)).lineLimit(1).shadow(radius: 3)
-                }
-            }
-            Spacer(minLength: 4)
-            if layout == .focus {
-                Button { withAnimation { audioID = mainID } } label: {
-                    Label(audioID == mainID ? "Hearing this" : "Tap for audio", systemImage: "speaker.wave.2.fill")
-                        .labelStyle(AdaptiveLabelStyle(iconOnly: sizeClass != .regular))
-                        .font(.zed(13, .semibold))
-                        .padding(.horizontal, 15).frame(height: 38)
-                        .background(audioID == mainID ? Palette.accent : Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 11))
-                }
-                .buttonStyle(.plain)
-            }
-            GlassCircleButton(systemImage: "slider.horizontal.3", size: 40, label: "Multiview options") {
-                withAnimation(.snappy) { showsOptions.toggle() }
             }
         }
         .foregroundStyle(.white)
-    }
-
-    private var audioStatus: some View {
-        HStack(spacing: 9) {
-            Image(systemName: "speaker.wave.2.fill").foregroundStyle(Palette.accent)
-            Text("Audio: \(Text(audioFeed.channel).bold()) · tap a tile to promote")
+        .background(Color.black.ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
+        .statusBarHidden(true)
+        .alert("Multiview", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(failure ?? "")
         }
-        .font(.zed(12.5))
-        .foregroundStyle(.white.opacity(0.85))
-        .padding(.horizontal, 15).padding(.vertical, 7)
-        .background(.black.opacity(0.5), in: Capsule())
-    }
-
-    private func tile(_ feed: MultiviewFeed, isMain: Bool) -> some View {
-        ZStack {
-            VideoSurface(isLive: true, hue: feed.hue)
-            if !isMain || layout != .focus {
-                LinearGradient(colors: [.black.opacity(0.78), .clear], startPoint: .bottom, endPoint: .center)
-                VStack(alignment: .leading) {
-                    HStack {
-                        LiveBadge(text: "LIVE", compact: true)
-                        Spacer()
-                        Button { withAnimation { audioID = feed.id } } label: {
-                            Image(systemName: audioID == feed.id ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                                .font(.system(size: 13, weight: .semibold))
-                                .frame(width: 30, height: 30)
-                                .background(audioID == feed.id ? Palette.accent : Color.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 9))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(audioID == feed.id ? "Hearing \(feed.channel)" : "Hear \(feed.channel)")
-                    }
-                    Spacer()
-                    Text(feed.channel).font(.zed(11, .semibold)).foregroundStyle(.white.opacity(0.65))
-                    Text(feed.title).font(.zed(13, .bold)).lineLimit(1)
+        .task {
+            // Keep the server's sessions (and their tuners) while this screen is open.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                for tile in tiles {
+                    do {
+                        try await model.server.keepAlive(tile.session)
+                    } catch let error as ServerError where error.status == 410 {
+                        remove(tile)
+                        failure = "\(tile.channel.name) ended."
+                    } catch {}
                 }
-                .foregroundStyle(.white)
-                .padding(10)
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture { promote(feed) }
-        .accessibilityElement(children: .contain)
-        .accessibilityAction(named: "Promote to main") { promote(feed) }
-    }
-
-    private func promote(_ feed: MultiviewFeed) {
-        guard feed.id != mainID else { return }
-        withAnimation(.snappy) {
-            mainID = feed.id
-            if model.audioFollowsMain { audioID = feed.id }
-            if layout != .focus { layout = .focus }
+        .onDisappear {
+            closed = true
+            for tile in tiles { remove(tile) }
         }
     }
-}
 
-/// Shows only the icon when space is tight.
-struct AdaptiveLabelStyle: LabelStyle {
-    var iconOnly: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        if iconOnly {
-            configuration.icon
-        } else {
-            HStack(spacing: 6) { configuration.icon; configuration.title }
-        }
+    /// Favorites first, then the rest of the lineup, without what's already on screen.
+    private var choices: [Channel] {
+        let favorite = Set(model.favorites.map(\.key))
+        let open = Set(tiles.map(\.id))
+        let channels = model.liveChannels.filter { !open.contains($0.key) }
+        return channels.filter { favorite.contains($0.key) } + channels.filter { !favorite.contains($0.key) }
     }
-}
 
-/// Multiview options rail (design 18a): layout presets and audio settings.
-struct MultiviewOptions: View {
-    @Binding var layout: MultiviewView.Layout
-    var audioName: String
-
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        @Bindable var model = model
-
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                Eyebrow(text: "Layout", size: 10.5)
-                ForEach(MultiviewView.Layout.allCases) { option in
-                    Button { withAnimation(.snappy) { layout = option } } label: {
-                        OptionRow(title: option.rawValue, subtitle: option.detail, selected: layout == option) {
-                            Image(systemName: option.systemImage).font(.system(size: 20)).foregroundStyle(layout == option ? Palette.accent : Palette.textSecondary).frame(width: 30)
-                        } trailing: { EmptyView() }
-                    }
-                    .buttonStyle(.plain)
-                }
-                Divider().padding(.vertical, 8)
-                Eyebrow(text: "Audio", size: 10.5)
-                VStack(alignment: .leading, spacing: 9) {
-                    Text("When I promote a feed").font(.zed(13.5, .semibold)).foregroundStyle(Palette.textPrimary)
-                    Text("Switch audio to the new main, or keep what you're hearing.").font(.zed(11.5)).foregroundStyle(Palette.textSecondary)
-                    Picker("When I promote a feed", selection: $model.audioFollowsMain) {
-                        Text("Follow main").tag(true)
-                        Text("Keep current").tag(false)
-                    }
-                    .pickerStyle(.segmented)
-                }
-                .padding(13)
-                .background(Palette.surface, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                HStack {
-                    Text("Now hearing").font(.zed(14, .semibold)).foregroundStyle(Palette.textPrimary)
-                    Spacer()
-                    Text(audioName).font(.zed(13, .bold)).foregroundStyle(Palette.accent)
-                }
-                .padding(13)
-                .background(Palette.surface, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                Toggle(isOn: $model.duckOthers) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Duck others").font(.zed(14, .semibold))
-                        Text("Lower non-focused feeds").font(.zed(11.5)).foregroundStyle(Palette.textSecondary)
-                    }
-                }
-                .tint(Palette.accent)
-                .padding(13)
-                .background(Palette.surface, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+    private func view(_ tile: Tile) -> some View {
+        PlayerLayerView(player: tile.engine.player)
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .overlay(alignment: .bottomLeading) {
+                Label(tile.channel.label, systemImage: audioID == tile.id ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                    .font(.zed(12, .semibold))
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(.black.opacity(0.6), in: Capsule())
+                    .padding(8)
             }
-            .padding(20)
-        }
-        .background(Palette.backgroundRaised)
+            .overlay(alignment: .topTrailing) {
+                Button { remove(tile) } label: {
+                    Image(systemName: "xmark").font(.system(size: 12, weight: .bold))
+                        .frame(width: 30, height: 30)
+                        .background(.black.opacity(0.6), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(8)
+                .accessibilityLabel("Close \(tile.channel.name)")
+            }
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(audioID == tile.id ? Palette.accent : .clear, lineWidth: 3))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .contentShape(Rectangle())
+            .onTapGesture { listen(to: tile.id) }
     }
-}
 
-#Preview(traits: .landscapeLeft) {
-    MultiviewView().environment(AppModel())
+    private func listen(to id: String?) {
+        audioID = id
+        for tile in tiles { tile.engine.player.isMuted = tile.id != id }
+    }
+
+    private func add(_ channel: Channel) {
+        tuning = true
+        Task {
+            defer { tuning = false }
+            do {
+                let video = try await model.server.watchLive(channel)
+                guard let url = video.url, let session = video.liveSession else { return }
+                // The screen may have closed while the server was tuning.
+                guard !closed else { return await model.server.leave(session) }
+                let engine = PlaybackEngine(url: url, start: 0)
+                tiles.append(Tile(channel: channel, session: session, engine: engine))
+                engine.play()
+                listen(to: audioID ?? channel.key)
+            } catch let error as ServerError where error.status == 409 {
+                failure = "All \(model.server.tuners) tuners are busy."
+            } catch {
+                failure = "Couldn't tune \(channel.name). \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func remove(_ tile: Tile) {
+        tile.engine.stop()
+        Task { await model.server.leave(tile.session) }
+        tiles.removeAll { $0.id == tile.id }
+        if audioID == tile.id { listen(to: tiles.first?.id) }
+    }
 }

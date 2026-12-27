@@ -41,7 +41,7 @@ struct AudioNowPlayingView: View {
             }
             .padding(.top, 12)
 
-            RemoteArtwork(url: track.artwork, label: "ALBUM ART", cornerRadius: 18, hue: 165)
+            RemoteArtwork(url: track.artwork, cornerRadius: 18, hue: 165)
                 .aspectRatio(1, contentMode: .fit)
                 .shadow(color: .black.opacity(0.35), radius: 30, y: 20)
                 .padding(.top, 34)

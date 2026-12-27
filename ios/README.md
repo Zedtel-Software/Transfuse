@@ -40,7 +40,7 @@ Every screen in the design (turns 1a–19a) is built for iPhone and iPad:
 
 Design adaptations: the design's indigo accent is Zedtel teal (or the chosen accent), Time Warp's purple is Zedtel gold, and the Retromodern oval carries the Zedtel wordmark instead of a third-party satellite logo.
 
-Content is placeholder data from the prototype (`Models/MockData*.swift`), and artwork uses the design's striped placeholders. The DVR and Live TV are real once a Diffuse server is connected, and the Library and Home are real once Jellyfin is connected.
+Everything shown comes from a connected source (Diffuse, Jellyfin, Calibre, podcast and radio feeds) or from this device. A screen with no source says so.
 
 ## Jellyfin
 
@@ -122,7 +122,7 @@ Connect under **Settings › Sources & Integrations › Calibre** (or the books 
   - Your place is saved as you scroll. The end of the last chapter marks the book finished.
 - **Shelves:** Reading Now, Collections (everything on the device) and Finished. Long-press a book to mark it finished or unread, or to remove the download. Books stay on the device after signing out of the library.
 
-Until a library is connected or a book is downloaded, Books shows the design's sample content.
+
 
 ## Trakt, TheTVDB and OpenSubtitles
 
@@ -150,7 +150,7 @@ What each one does:
 
 ## Diffuse (DVR)
 
-Connect under **Settings › Sources & Integrations › Diffuse** (or **DVR › ⋯ › Diffuse**). Servers on the same network are listed under **On Your Network** (Bonjour; the app asks for Local Network access). Tap one, or enter the address, such as `nas.local` or `192.168.1.20` (port 8000 is assumed), plus the password if the server has one. If the server's address changes later, the app finds it again by its id. Away from home, the app switches to the server's public address (`PUBLIC_URL`, or one entered under **Away From Home**) and comes back to the local address when you're home again; it checks again whenever the network changes. Under **Notifications** you can choose alerts for recordings that start, finish or fail. They come from the server through Apple's push service, so the server needs an APNs key or a push relay (see the [Diffuse README](https://github.com/Zedtel-Software/Diffuse#readme)). Tapping a "Recorded" alert plays the recording. The address is saved, and the session token is kept in the Keychain. Until a server is connected, the DVR screens show the design's demo content with a "Connect your server" note.
+Connect under **Settings › Sources & Integrations › Diffuse** (or **DVR › ⋯ › Diffuse**). Servers on the same network are listed under **On Your Network** (Bonjour; the app asks for Local Network access). Tap one, or enter the address, such as `nas.local` or `192.168.1.20` (port 8000 is assumed), plus the password if the server has one. If the server's address changes later, the app finds it again by its id. Away from home, the app switches to the server's public address (`PUBLIC_URL`, or one entered under **Away From Home**) and comes back to the local address when you're home again; it checks again whenever the network changes. Under **Notifications** you can choose alerts for recordings that start, finish or fail. They come from the server through Apple's push service, so the server needs an APNs key or a push relay (see the [Diffuse README](https://github.com/Zedtel-Software/Diffuse#readme)). Tapping a "Recorded" alert plays the recording. The address is saved, and the session token is kept in the Keychain. Until a server is connected, the DVR screens are empty, with a "Connect your server" note.
 
 When connected:
 
@@ -167,21 +167,17 @@ When connected:
 
 Plain HTTP on your network is allowed by ATS through `NSAllowsLocalNetworking` (for `.local` hosts) and CIDR exceptions for private ranges (10/8, 172.16/12, 192.168/16, Tailscale's 100.64/10). For remote access, put the server behind HTTPS.
 
-## Screenshots
-
-`scripts/screenshots.sh` screenshots every screen in the iOS Simulator, and CI keeps the results as a build artifact. Debug builds accept `-TFScreen <name>` to open a screen directly (see `App/DebugScreens.swift` for the names), and `-TFServer <url> -TFServerPassword <password>` to connect to a server.
-
 ## Layout
 
 ```
 Transfuse/
   App/            entry point, root tab shell, AppModel (tabs, player, sleep timer)
   DesignSystem/   Palette (Zedtel tokens → roles), Typography, Brand (marks), Components
-  Models/         value types + MockData
+  Models/         value types and built-in presets
   Services/       Diffuse (ServerAPI, ServerConnection) and Jellyfin (JellyfinAPI, JellyfinConnection) clients
   Features/       Home, Library, Live, Audio, Books, Search, Player, DVR, Settings
   Resources/      Fonts, Assets.xcassets
 TransfuseTests/   API decoding + integration tests against a live server
 Checks/           Swift package: networking/model checks on Linux or macOS
-scripts/          screenshots, simulator picker, Diffuse and Jellyfin fixtures
+scripts/          simulator picker, Diffuse and Jellyfin fixtures
 ```

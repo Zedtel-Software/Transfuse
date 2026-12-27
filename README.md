@@ -30,7 +30,7 @@ Transfuse includes no channels or content. You bring your own IPTV playlist, gui
 ## Status
 
 Transfuse is in early development. Connect a Diffuse server or Jellyfin to see your own media:
-screens without a connected source show sample content. The app is not on the App Store, so you
+screens without a connected source are empty. The app is not on the App Store, so you
 build it yourself.
 
 ## Quick start

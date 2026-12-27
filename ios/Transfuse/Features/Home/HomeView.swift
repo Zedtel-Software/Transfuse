@@ -102,8 +102,7 @@ struct HomeView: View {
 /// Full-width backdrop that fades into the canvas, with content pinned bottom-leading.
 struct HeroBackdrop<Content: View>: View {
     var height: CGFloat
-    var label = "SPOTLIGHT BACKDROP"
-    /// Real backdrop art (Jellyfin); the design's placeholder otherwise.
+    /// Backdrop art (Jellyfin); a plain gradient without it.
     var image: URL? = nil
     @ViewBuilder var content: Content
 
@@ -111,12 +110,6 @@ struct HeroBackdrop<Content: View>: View {
         ZStack(alignment: .bottomLeading) {
             LinearGradient(colors: [Palette.heroTop, Palette.heroBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
                 .overlay { Stripes(spacing: 18) }
-                .overlay(alignment: .topTrailing) {
-                    if image == nil {
-                        Text(label).font(.mono(10)).foregroundStyle(Palette.artLabel)
-                            .padding(.top, 64).padding(.trailing, 20)
-                    }
-                }
                 .overlay {
                     if let image {
                         AsyncImage(url: image) { phase in
@@ -140,32 +133,6 @@ struct HeroBackdrop<Content: View>: View {
 }
 
 // MARK: - Cards
-
-struct FeedCard: View {
-    var item: FeedItem
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ArtPlaceholder()
-                .frame(width: 212, height: 120)
-                .overlay(alignment: .topLeading) {
-                    if item.kind == .live { LiveBadge(compact: true).padding(9) }
-                }
-                .overlay(alignment: .bottom) {
-                    if let progress = item.progress { ThumbnailProgress(value: progress) }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            HStack(spacing: 8) {
-                TypeChip(text: item.kind.rawValue)
-                Text(item.title).font(.zCardTitle).lineLimit(1).foregroundStyle(Palette.textPrimary)
-            }
-            .padding(.top, 9)
-            Text(item.subtitle).font(.zCaption).lineLimit(1).foregroundStyle(Palette.textTertiary).padding(.top, 3)
-        }
-        .frame(width: 212, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-}
 
 struct LiveCard: View {
     var channel: Channel
@@ -191,7 +158,7 @@ struct AlbumCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            RemoteArtwork(url: album.artwork, label: size > 120 ? nil : "1:1", cornerRadius: 10, hue: album.hue)
+            RemoteArtwork(url: album.artwork, cornerRadius: 10, hue: album.hue)
                 .frame(width: size, height: size)
             Text(album.title).font(.zed(size > 120 ? 14 : 12.5, .semibold)).lineLimit(1).foregroundStyle(Palette.textPrimary).padding(.top, 8)
             Text(album.artist).font(.zed(size > 120 ? 12 : 11)).lineLimit(1).foregroundStyle(Palette.textTertiary).padding(.top, 1)

@@ -46,7 +46,7 @@ struct SleepModeSheet: View {
 
             Eyebrow(text: "Stop playback after").padding(.bottom, 11)
             VStack(spacing: 8) {
-                ForEach(MockData.sleepOptions) { option in
+                ForEach(Presets.sleepOptions) { option in
                     let mode: SleepTimer.Mode = option.minutes.map { .minutes($0) } ?? .endOfEpisode
                     Button {
                         sleep.start(mode, episodeRemaining: episodeRemaining)
@@ -94,11 +94,5 @@ struct SleepModeSheet: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .environment(\.colorScheme, .dark)
-    }
-}
-
-#Preview {
-    Color.black.sheet(isPresented: .constant(true)) {
-        SleepModeSheet(episodeRemaining: 1800).environment(AppModel())
     }
 }

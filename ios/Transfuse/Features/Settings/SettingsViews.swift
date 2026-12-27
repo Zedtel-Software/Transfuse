@@ -5,7 +5,7 @@ import UIKit
 /// Settings hub: every settings screen from the design in one place.
 struct SettingsView: View {
     enum Route: Hashable {
-        case sources, profiles, appearance, devices, dvr, favorites, equalizer, multiview
+        case sources, profiles, appearance, devices, dvr, favorites, equalizer
     }
 
     @Environment(AppModel.self) private var model
@@ -31,7 +31,6 @@ struct SettingsView: View {
                     row(.sources, "Sources & Integrations", "server.rack", 170)
                     row(.dvr, "Recording Storage", "externaldrive", 200)
                     row(.favorites, "Favorite Channels", "star", 45)
-                    row(.multiview, "Multiview Audio", "rectangle.split.2x2", 210)
                 }
 
                 Section("Playback") {
@@ -83,7 +82,6 @@ struct SettingsView: View {
                 case .dvr: DVRProvidersView()
                 case .favorites: ManageFavoritesView()
                 case .equalizer: EqualizerView()
-                case .multiview: MultiviewOptions(layout: .constant(.focus), audioName: "02 · Apex One").navigationTitle("Multiview Audio")
                 }
             }
             .navigationDestination(for: LiveRoute.self) { route in
@@ -276,7 +274,7 @@ private struct RetroPreview: View {
                     Spacer()
                     PalePill {
                         VStack(spacing: 0) {
-                            Text("Sat 22/10").font(RetroPalette.font(12))
+                            Text(Date.now, format: .dateTime.weekday().day().month()).font(RetroPalette.font(12))
                             Text("6:59 pm").font(RetroPalette.font(12))
                         }
                     }
@@ -286,7 +284,7 @@ private struct RetroPreview: View {
             .frame(height: 96)
             .clipped()
             HStack(spacing: 0) {
-                Text("Sat 22/10").foregroundStyle(RetroPalette.gold).frame(width: 120, alignment: .leading).padding(.leading, 12)
+                Text(Date.now, format: .dateTime.weekday().day().month()).foregroundStyle(RetroPalette.gold).frame(width: 120, alignment: .leading).padding(.leading, 12)
                 Text("9:30 pm").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
                 Text("10:00 pm").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 12)
             }

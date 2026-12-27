@@ -237,7 +237,7 @@ struct PosterCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            RemoteArtwork(url: movie.artwork, label: "2:3").frame(width: 138, height: 207)
+            RemoteArtwork(url: movie.artwork).frame(width: 138, height: 207)
             Text(movie.title).font(.zed(13.5, .semibold)).lineLimit(1).foregroundStyle(Palette.textPrimary).padding(.top, 9)
             Text(movie.caption).font(.zCaption).foregroundStyle(Palette.textTertiary).padding(.top, 2)
         }
