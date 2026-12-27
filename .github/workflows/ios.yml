@@ -10,7 +10,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
+    # GitHub had no Apple-chip Macs free, and gives up after 15 minutes. Both build the same app.
+    runs-on: macos-26-intel
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: ios

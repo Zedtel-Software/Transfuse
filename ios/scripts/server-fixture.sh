@@ -15,11 +15,18 @@ case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) asset=diffuse-darwin-arm64 ;;
   Linux-x86_64) asset=diffuse-linux-amd64 ;;
   Linux-aarch64) asset=diffuse-linux-arm64 ;;
+  Darwin-x86_64) asset= ;; # no release for Intel Macs, so build it
   *) echo "no Diffuse build for this machine" >&2; exit 1 ;;
 esac
-release=https://github.com/Zedtel-Software/Diffuse/releases/latest/download
-(cd "$WORK" && curl -fsSLO "$release/$asset" && curl -fsSLO "$release/SHA256SUMS" &&
-  grep " $asset\$" SHA256SUMS | shasum -a 256 -c - && chmod +x "$asset" && mv "$asset" diffuse)
+if [ -n "$asset" ]; then
+  release=https://github.com/Zedtel-Software/Diffuse/releases/latest/download
+  (cd "$WORK" && curl -fsSLO "$release/$asset" && curl -fsSLO "$release/SHA256SUMS" &&
+    grep " $asset\$" SHA256SUMS | shasum -a 256 -c - && chmod +x "$asset" && mv "$asset" diffuse)
+else
+  command -v go >/dev/null || brew install go
+  git clone -q --depth 1 https://github.com/Zedtel-Software/Diffuse.git "$WORK/diffuse-src"
+  (cd "$WORK/diffuse-src" && CGO_ENABLED=0 go build -trimpath -o ../diffuse ./cmd/diffuse)
+fi
 
 ffmpeg -hide_banner -loglevel error -re \
   -f lavfi -i "testsrc2=size=1280x720:rate=30" -f lavfi -i "sine=frequency=440" \
