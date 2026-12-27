@@ -61,7 +61,8 @@ struct PlayerView: View {
                     }
                 }
                 .overlay {
-                    PlayerGestureLayer(isLive: video.isLive,
+                    PlayerGestureLayer(isLive: video.isLive, position: position, limit: video.isLive ? liveEdge : duration,
+                                       onScrub: { position = $0 },
                                        onTap: { withAnimation(.easeInOut(duration: 0.2)) { showsChrome.toggle() } },
                                        onSkip: { delta in
                                            if !video.isLive { position = min(max(position + delta, 0), duration) }
@@ -152,13 +153,22 @@ struct PlayerView: View {
             // Scrubbing, ±10 s, chapters and Smart Skip all move `position`; follow them.
             if let engine, abs(new - engine.currentTime) > 1.5 { engine.seek(to: new) }
             // Jellyfin episodes roll into the next one.
-            if video.upNextID != nil, engine != nil, duration > 1, duration - new < 0.75 { playNext() }
+            if engine != nil, !video.isLive, duration > 1, duration - new < 0.75 {
+                if model.sleep.mode == .endOfEpisode {
+                    isPlaying = false
+                    model.sleep.expire()
+                } else if video.upNextID != nil {
+                    playNext()
+                }
+            }
         }
         .onChange(of: isPlaying) { _, playing in
             if playing { engine?.play(rate: speed) } else { engine?.pause() }
             scrobble(playing ? .start : .pause)
         }
         .onChange(of: speed) { _, rate in engine?.setRate(rate) }
+        .onChange(of: model.sleep.expirations) { _, _ in isPlaying = false }
+        .modifier(FadingControls(shown: $showsChrome, playing: isPlaying && sheet == nil))
         .task(id: isPlaying) {
             // The design's placeholder clock, for content without a stream.
             guard video.url == nil else { return }
@@ -340,6 +350,8 @@ struct PlayerView: View {
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 8)
+                    .opacity(showsChrome ? 1 : 0)
+                    .allowsHitTesting(showsChrome)
                 }
                 .overlay(alignment: .bottomTrailing) { skipButton.padding(12) }
                 .overlay(alignment: .top) { commercialBanner.padding(.top, 60) }
@@ -737,7 +749,7 @@ struct PlayerView: View {
             .foregroundStyle(.white)
             .frame(height: 46)
             .padding(.horizontal, 8)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
     private var speedMenuLabel: some View {
@@ -749,6 +761,7 @@ struct PlayerView: View {
             }
         } label: {
             Text(speedText(speed)).font(.zed(13, .bold)).foregroundStyle(.white)
+                .frame(minWidth: 44, minHeight: 46).contentShape(Rectangle())
         }
         .accessibilityLabel("Playback speed")
     }
@@ -758,6 +771,7 @@ struct PlayerView: View {
             Image(systemName: model.sleep.isActive ? "moon.zzz.fill" : "moon.zzz")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(model.sleep.isActive ? Palette.Zedtel.goldLight : .white)
+                .frame(minWidth: 44, minHeight: 46).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Sleep Mode")
@@ -787,6 +801,32 @@ struct PlayerView: View {
 
     private func speedText(_ value: Double) -> String {
         value == value.rounded() ? "\(Int(value))×" : String(format: "%g×", value)
+    }
+}
+
+/// Hides the player's controls five seconds after the last touch.
+private struct FadingControls: ViewModifier {
+    @Binding var shown: Bool
+    var playing: Bool
+    @State private var lastTouch = Date()
+
+    func body(content: Content) -> some View {
+        content
+            .simultaneousGesture(DragGesture(minimumDistance: 0)
+                .onChanged { _ in lastTouch = Date() }
+                .onEnded { _ in lastTouch = Date() })
+            .task(id: [shown, playing]) {
+                guard shown, playing else { return }
+                lastTouch = Date()
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    guard !Task.isCancelled else { return }
+                    if Date().timeIntervalSince(lastTouch) >= 5 {
+                        withAnimation(.easeInOut(duration: 0.4)) { shown = false }
+                        return
+                    }
+                }
+            }
     }
 }
 

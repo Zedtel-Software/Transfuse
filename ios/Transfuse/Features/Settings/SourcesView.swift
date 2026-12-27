@@ -17,6 +17,7 @@ struct SourcesView: View {
     @State private var address = ""
     @State private var showsServer = false
     @State private var showsIPTV = false
+    @State private var showsPinePods = false
     @State private var showsJellyfin = false
     @State private var showsCalibre = false
     @State private var showsTrakt = false
@@ -31,6 +32,7 @@ struct SourcesView: View {
             Integration(name: "Diffuse", detail: "", letter: "T", hue: 165, action: .connect, actionTitle: "Connect"),
             Integration(name: "Calibre", detail: "", letter: "C", hue: 30, action: .connect, actionTitle: "Connect"),
             Integration(name: "IPTV (M3U + XMLTV)", detail: "Live TV from a playlist and guide", letter: "TV", hue: 190, action: .connect, actionTitle: "Set Up"),
+            Integration(name: "PinePods", detail: "Podcast subscriptions and positions", letter: "PP", hue: 280, action: .connect, actionTitle: "Set Up"),
             Integration(name: "Import M3U Playlist", detail: "Send a playlist to your Diffuse server", letter: "M", hue: 30, action: .chooseFile, actionTitle: "Import"),
         ]),
         IntegrationGroup(label: "Metadata & Scrobbling", rows: [
@@ -93,6 +95,7 @@ struct SourcesView: View {
             .navigationBarTitleDisplayMode(.large)
             .sheet(isPresented: $showsServer) { ServerConnectView() }
             .sheet(isPresented: $showsIPTV) { IPTVSettingsView() }
+            .sheet(isPresented: $showsPinePods) { PinePodsSettingsView() }
             .sheet(isPresented: $showsJellyfin) { JellyfinConnectView() }
             .sheet(isPresented: $showsCalibre) { CalibreConnectView() }
             .sheet(isPresented: $showsTrakt) { TraktConnectView() }
@@ -234,6 +237,12 @@ struct SourcesView: View {
     /// The Diffuse server and Jellyfin rows show the real connections.
     private func display(_ row: Integration) -> Integration {
         if row.name == Self.jellyfinRow { return displayJellyfin(row) }
+        if row.name == "PinePods", model.pinepods.isConfigured {
+            var row = row
+            row.action = .connected
+            row.actionTitle = "Edit"
+            return row
+        }
         if row.name == Self.iptvRow, model.iptv.isConfigured {
             var row = row
             row.action = .connected
@@ -360,6 +369,10 @@ struct SourcesView: View {
             showsIPTV = true
             return
         }
+        if row.name == "PinePods" {
+            showsPinePods = true
+            return
+        }
         if row.name == Self.jellyfinRow {
             showsJellyfin = true
             return
@@ -399,7 +412,7 @@ private struct IntegrationRow: View {
     var action: () -> Void
     /// Still tappable when connected (opens the row's settings).
     var managesConnection: Bool {
-        ["IPTV (M3U + XMLTV)", "Diffuse", "Jellyfin", "Calibre", "VPN Exits", "Trakt", "TheTVDB", "OpenSubtitles", "API Keys"].contains(row.name)
+        ["IPTV (M3U + XMLTV)", "PinePods", "Diffuse", "Jellyfin", "Calibre", "VPN Exits", "Trakt", "TheTVDB", "OpenSubtitles", "API Keys"].contains(row.name)
     }
 
     var body: some View {

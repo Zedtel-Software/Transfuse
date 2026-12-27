@@ -43,7 +43,9 @@ final class AppModel {
         syncServerProfile()
         audio.jellyfin = jellyfin
         let podcasts = podcasts
+        let pinepods = pinepods
         audio.onPodcastProgress = { episode, position, duration in
+            pinepods.record(episode, position: position, duration: duration)
             podcasts.saveProgress(episode, position: position, duration: duration)
         }
         let sleep = sleep
@@ -56,6 +58,8 @@ final class AppModel {
     /// Sleep Mode for audio: pauses when the timer runs out, or stops at the end of the current
     /// episode or song (whatever the speed). Restarted whenever the timer changes.
     func enforceSleepTimer() async {
+        // With video open, "end of episode" is the video's: the player handles it.
+        if sleep.mode == .endOfEpisode && playingVideo != nil { return }
         let endOfEpisode = sleep.mode == .endOfEpisode && audio.hasQueue
         audio.stopsAfterCurrent = endOfEpisode
         guard let endsAt = sleep.endsAt, !endOfEpisode else { return }
@@ -63,7 +67,7 @@ final class AppModel {
         if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
         guard !Task.isCancelled, sleep.endsAt == endsAt else { return }
         audio.pause()
-        sleep.cancel()
+        sleep.expire()
     }
 
     // MARK: Metadata & scrobbling
@@ -139,6 +143,7 @@ final class AppModel {
 
     /// Followed podcasts, episodes and resume points.
     let podcasts = PodcastLibrary()
+    let pinepods = PinePodsConnection()
     /// Apple Podcasts search and charts, for the user's region.
     let podcastDirectory = PodcastDirectory()
 
@@ -454,6 +459,8 @@ final class SleepTimer {
 
     private(set) var mode: Mode?
     private(set) var endsAt: Date?
+    /// Goes up each time a timer runs out; the video player pauses when it does.
+    private(set) var expirations = 0
     var dontRememberProgress = true
 
     var isActive: Bool { mode != nil }
@@ -464,6 +471,11 @@ final class SleepTimer {
         case .minutes(let minutes): endsAt = Date().addingTimeInterval(TimeInterval(minutes * 60))
         case .endOfEpisode: endsAt = Date().addingTimeInterval(episodeRemaining)
         }
+    }
+
+    func expire() {
+        expirations += 1
+        cancel()
     }
 
     func cancel() {

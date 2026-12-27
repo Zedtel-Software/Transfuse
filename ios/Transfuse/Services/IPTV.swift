@@ -28,6 +28,7 @@ struct IPTVProgramme: Sendable, Hashable {
     var subtitle: String?
     var summary: String?
     var category: String?
+    var icon: URL? = nil
 }
 
 enum M3U {
@@ -153,6 +154,7 @@ final class XMLTVParser: NSObject, XMLParserDelegate {
     func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName: String?,
                 attributes: [String: String]) {
         text = ""
+        if name == "icon", current != nil, current?.icon == nil { current?.icon = attributes["src"].flatMap { URL(string: $0) } }
         guard name == "programme", let channel = attributes["channel"],
               let start = attributes["start"].flatMap(Self.date), let stop = attributes["stop"].flatMap(Self.date),
               stop > window.start, start < window.end else { return }

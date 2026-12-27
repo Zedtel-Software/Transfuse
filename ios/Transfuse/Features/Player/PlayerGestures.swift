@@ -4,19 +4,25 @@ import SwiftUI
 import UIKit
 
 /// Touch controls over the video. Swiping up or down on the right half sets the volume; on the
-/// left half it sets the brightness, or changes channel on live TV. A double tap on the left or
+/// left half it sets the brightness, or changes channel on live TV. Swiping left or right scrubs. A double tap on the left or
 /// right half skips back or ahead. A single tap is left to the player (it shows and hides the
 /// controls).
 struct PlayerGestureLayer: View {
     var isLive: Bool
+    /// Where playback is, and how far it can go (the live edge on live TV).
+    var position: TimeInterval
+    var limit: TimeInterval
+    var onScrub: (TimeInterval) -> Void
     var onTap: () -> Void
     var onSkip: (TimeInterval) -> Void
     /// +1 for the next channel, -1 for the one before.
     var onChannel: (Int) -> Void
 
-    enum Drag { case volume, brightness, channel, ignored }
+    enum Drag { case volume, brightness, channel, scrub }
 
     @State var drag: Drag?
+    @State var target: TimeInterval?
+    @State var startPosition: TimeInterval = 0
     @State var startLevel: CGFloat = 0
     @State var level: CGFloat?
     @State var volume = SystemVolume()
@@ -43,6 +49,10 @@ struct PlayerGestureLayer: View {
                             case .brightness:
                                 screen?.brightness = next
                                 level = next
+                            case .scrub:
+                                // A swipe across the whole screen is three minutes.
+                                let moved = value.translation.width / max(geo.size.width, 1) * 180
+                                target = min(max(startPosition + moved, 0), limit)
                             default: break
                             }
                         }
@@ -50,13 +60,26 @@ struct PlayerGestureLayer: View {
                             if drag == .channel, abs(value.translation.height) > 40 {
                                 onChannel(value.translation.height < 0 ? 1 : -1)
                             }
+                            if drag == .scrub, let target { onScrub(target) }
                             drag = nil
                             level = nil
+                            target = nil
                         }
                 )
         }
         .background { VolumeHost(volume: volume).frame(width: 1, height: 1).opacity(0.01) }
         .overlay {
+            if let target {
+                VStack(spacing: 2) {
+                    Text(target.clock).font(.zed(28, .bold)).monospacedDigit()
+                    Text((target >= startPosition ? "+" : "−") + abs(target - startPosition).clock)
+                        .font(.zed(14, .semibold)).monospacedDigit().opacity(0.7)
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 20).padding(.vertical, 12)
+                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .allowsHitTesting(false)
+            }
             if let level, let drag {
                 HStack(spacing: 10) {
                     Image(systemName: drag == .volume ? "speaker.wave.2.fill" : "sun.max.fill")
@@ -76,7 +99,8 @@ struct PlayerGestureLayer: View {
 
     private func begin(_ value: DragGesture.Value, width: CGFloat) {
         if abs(value.translation.width) > abs(value.translation.height) {
-            drag = .ignored
+            drag = .scrub
+            startPosition = position
         } else if value.startLocation.x > width / 2 {
             drag = .volume
             startLevel = CGFloat(volume.level)

@@ -141,6 +141,20 @@ struct LiveCard: View {
         VStack(alignment: .leading, spacing: 0) {
             ArtPlaceholder()
                 .frame(width: 212, height: 120)
+                .overlay {
+                    if let art = channel.now?.artwork {
+                        // Guide art is often a poster: show all of it over a filled copy.
+                        AsyncImage(url: art) { image in
+                            ZStack {
+                                image.resizable().scaledToFill().frame(width: 212, height: 120).blur(radius: 18).opacity(0.6)
+                                image.resizable().scaledToFit()
+                            }
+                        } placeholder: { Color.clear }
+                    } else if let logo = channel.logo {
+                        AsyncImage(url: logo) { $0.resizable().scaledToFit().padding(24) } placeholder: { Color.clear }
+                    }
+                }
+                .frame(width: 212, height: 120)
                 .overlay(alignment: .topLeading) { LiveBadge(compact: true).padding(9) }
                 .overlay(alignment: .bottom) { ThumbnailProgress(value: channel.progress, tint: Palette.live) }
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))

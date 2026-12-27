@@ -18,7 +18,14 @@ extension IPTVSource {
                 programmes: listings, now: now, window: window)
             // Not on a server: nothing to tune or record there.
             channel.serverID = nil
-            channel.programmes = channel.programmes.map { var p = $0; p.serverID = nil; return p }
+            let art = Dictionary((programmes[entry.guideID ?? ""] ?? []).compactMap { p in p.icon.map { (p.start, $0) } },
+                                 uniquingKeysWith: { first, _ in first })
+            channel.programmes = channel.programmes.map { block in
+                var p = block
+                p.serverID = nil
+                p.artwork = p.start.flatMap { art[$0] }
+                return p
+            }
             channel.logo = entry.logo
             channel.streamURL = entry.stream
             return channel

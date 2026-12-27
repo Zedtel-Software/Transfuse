@@ -58,6 +58,8 @@ struct Programme: Identifiable, Hashable {
     var subtitle: String? = nil
     var synopsis: String? = nil
     var category: String? = nil
+    /// The guide's picture for it.
+    var artwork: URL? = nil
 }
 
 struct Channel: Identifiable, Hashable {

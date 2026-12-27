@@ -25,9 +25,13 @@ struct TransfuseApp: App {
                 }
                 .task { await model.server.keepGuideFresh() }
                 .task { await model.iptv.keepFresh() }
+                .task { await model.pinepods.sync(model.podcasts) }
                 // Progress made on other devices shows up when you come back to the app.
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { Task { await model.jellyfin.refresh() } }
+                    if phase == .active {
+                        Task { await model.jellyfin.refresh() }
+                        Task { await model.pinepods.sync(model.podcasts) }
+                    }
                 }
                 .task(id: model.jellyfin.baseURL) { await model.jellyfin.refresh() }
                 .task {

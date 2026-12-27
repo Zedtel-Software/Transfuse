@@ -45,6 +45,7 @@ final class PlaybackEngine {
     @ObservationIgnored private var subtitleGroup: AVMediaSelectionGroup?
 
     @ObservationIgnored private var seekingToStart = false
+    @ObservationIgnored private var startTime: TimeInterval?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
 
@@ -55,11 +56,10 @@ final class PlaybackEngine {
         player.allowsExternalPlayback = true // AirPlay
         if start > 0 {
             // Report the start time until the seek lands, so the UI doesn't jump back to 0.
+            // The seek itself waits until the item is ready: before that, HLS drops it.
             currentTime = start
             seekingToStart = true
-            player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-                Task { @MainActor in self?.seekingToStart = false }
-            }
+            startTime = start
         }
 
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
@@ -72,7 +72,10 @@ final class PlaybackEngine {
                 let message = item.error?.localizedDescription
                 Task { @MainActor in
                     if failed { self?.failure = message ?? "This video can't be played." }
-                    if ready { await self?.loadMediaOptions() }
+                    if ready {
+                        self?.seekToStart()
+                        await self?.loadMediaOptions()
+                    }
                 }
             },
             player.observe(\.timeControlStatus) { [weak self] player, _ in
@@ -80,6 +83,14 @@ final class PlaybackEngine {
                 Task { @MainActor in self?.isBuffering = waiting }
             },
         ]
+    }
+
+    private func seekToStart() {
+        guard let start = startTime else { return }
+        startTime = nil
+        player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in self?.seekingToStart = false }
+        }
     }
 
     private func update(_ time: CMTime) {
@@ -156,12 +167,14 @@ final class PlaybackEngine {
     }
 
     func play(rate: Double = 1) {
+        player.defaultRate = Float(rate)
         player.playImmediately(atRate: Float(rate))
     }
 
     func pause() { player.pause() }
 
     func setRate(_ rate: Double) {
+        player.defaultRate = Float(rate)
         if player.rate != 0 { player.rate = Float(rate) }
     }
 
