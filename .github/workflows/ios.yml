@@ -10,8 +10,11 @@ permissions:
 
 jobs:
   build:
-    # GitHub had no Apple-chip Macs free, and gives up after 15 minutes. Both build the same app.
-    runs-on: macos-26-intel
+    # GitHub had no Apple-chip Macs or macOS 26 Intel Macs free, and gives up after 15 minutes.
+    # All of them build the same app. This image has Xcode 26.3, but not as its default.
+    runs-on: macos-15-intel
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     timeout-minutes: 120
     defaults:
       run:
