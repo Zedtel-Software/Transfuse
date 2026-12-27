@@ -26,6 +26,17 @@ workflows:
           xcodebuild build -project Transfuse.xcodeproj -scheme Transfuse \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO | tee build.log | { grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true; }
+      - name: Pack an unsigned IPA
+        # For sideloading: whoever installs it signs it with their own Apple ID.
+        script: |
+          set -o pipefail
+          cd ios
+          xcodebuild build -project Transfuse.xcodeproj -scheme Transfuse -configuration Release \
+            -destination generic/platform=iOS -derivedDataPath build-device \
+            CODE_SIGNING_ALLOWED=NO | tee device.log | { grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true; }
+          mkdir -p Payload
+          cp -R build-device/Build/Products/Release-iphoneos/Transfuse.app Payload/
+          zip -qry Transfuse.ipa Payload
       - name: Start a Diffuse server with recordings
         script: ios/scripts/server-fixture.sh /tmp/diffuse-fixture
       - name: Unit and server tests
@@ -35,11 +46,14 @@ workflows:
           UDID=$(scripts/pick-simulator.sh "iPhone 17 Pro" || scripts/pick-simulator.sh "iPhone")
           TEST_RUNNER_TRANSFUSE_TEST_SERVER=http://127.0.0.1:8000 \
           TEST_RUNNER_TRANSFUSE_TEST_PASSWORD=ci-secret \
+          TEST_RUNNER_TRANSFUSE_NO_AUDIO=1 \
           xcodebuild test -project Transfuse.xcodeproj -scheme Transfuse \
             -destination "id=$UDID" -derivedDataPath build CODE_SIGN_IDENTITY=- \
             | tee test.log | { grep -E "Test Case .*failed|error:|TEST (SUCCEEDED|FAILED)|Executed" || true; }
     artifacts:
       - ios/build.log
       - ios/test.log
+      - ios/device.log
+      - ios/Transfuse.ipa
       - /tmp/diffuse-fixture/server.log
       - /tmp/diffuse-fixture/source.log

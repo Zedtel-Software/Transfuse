@@ -197,21 +197,24 @@ final class ServerIntegrationTests: XCTestCase {
         XCTAssertFalse(playlist.contains("#EXT-X-ENDLIST"))
         XCTAssertTrue(playlist.contains(".ts?token="))
 
-        // HLS assets report no tracks on AVURLAsset; play it and watch the clock and the picture.
-        let item = AVPlayerItem(url: url)
-        let player = AVPlayer(playerItem: item)
-        player.isMuted = true
-        player.play()
-        var played = 0.0
-        for _ in 0..<80 where played <= 1.5 {
-            try await Task.sleep(for: .milliseconds(250))
-            played = player.currentTime().seconds
+        // Codemagic's virtual Macs cannot start audio in the simulator, so the player clock never moves there.
+        if ProcessInfo.processInfo.environment["TRANSFUSE_NO_AUDIO"] != "1" {
+            // HLS assets report no tracks on AVURLAsset; play it and watch the clock and the picture.
+            let item = AVPlayerItem(url: url)
+            let player = AVPlayer(playerItem: item)
+            player.isMuted = true
+            player.play()
+            var played = 0.0
+            for _ in 0..<80 where played <= 1.5 {
+                try await Task.sleep(for: .milliseconds(250))
+                played = player.currentTime().seconds
+            }
+            XCTAssertGreaterThan(played, 1.5, "AVPlayer plays the live session")
+            XCTAssertEqual(item.status, .readyToPlay, "player error: \(String(describing: item.error)); log: "
+                           + (item.errorLog()?.events.map { "\($0.errorStatusCode) \($0.errorDomain) \($0.errorComment ?? "")" }.joined(separator: "; ") ?? "empty"))
+            XCTAssertGreaterThan(item.presentationSize.width, 0, "video frames")
+            player.pause()
         }
-        XCTAssertGreaterThan(played, 1.5, "AVPlayer plays the live session")
-        XCTAssertEqual(item.status, .readyToPlay, "player error: \(String(describing: item.error)); log: "
-                       + (item.errorLog()?.events.map { "\($0.errorStatusCode) \($0.errorDomain) \($0.errorComment ?? "")" }.joined(separator: "; ") ?? "empty"))
-        XCTAssertGreaterThan(item.presentationSize.width, 0, "video frames")
-        player.pause()
 
         try await api.keepAlive(session)
         try await api.leaveLive(session)
