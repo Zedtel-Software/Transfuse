@@ -158,7 +158,7 @@ struct AirPlaySheet: View {
                 Spacer()
                 RoutePicker().frame(width: 44, height: 44)
             }
-            SystemVolume().frame(height: 34)
+            VolumeSlider().frame(height: 34)
         }
         .padding(20)
         .padding(.top, 10)
@@ -168,7 +168,7 @@ struct AirPlaySheet: View {
 }
 
 /// The device's own volume slider.
-struct SystemVolume: UIViewRepresentable {
+struct VolumeSlider: UIViewRepresentable {
     func makeUIView(context: Context) -> MPVolumeView { MPVolumeView() }
     func updateUIView(_ uiView: MPVolumeView, context: Context) {}
 }
