@@ -1,17 +1,30 @@
 import SwiftUI
 
-/// Search across live channels, the Jellyfin library and books on this device.
+/// Search: everything, or one kind of thing with its results divided up.
 struct SearchView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
-    @State private var scope: Scope = .everything
-    @State private var found: [JellyfinItem] = []
+    @State private var scope: Scope = .all
+    @State private var found = Found()
+    @State private var members: [MusicBrainz.Member] = []
     @State private var searching = false
     @AppStorage("recentSearches") private var recent = ""
 
+    /// Alphabetical.
     enum Scope: String, CaseIterable, Identifiable {
-        case everything = "All", video = "Films & Shows", songs = "Songs", albums = "Albums"
+        case all = "All", books = "Books", video = "Films & TV", music = "Music", podcasts = "Podcasts"
         var id: Self { self }
+    }
+
+    private struct Found {
+        var actors: [JellyfinItem] = []
+        var episodes: [JellyfinItem] = []
+        var films: [JellyfinItem] = []
+        var shows: [JellyfinItem] = []
+        var albums: [JellyfinItem] = []
+        var artists: [JellyfinItem] = []
+        var songs: [JellyfinItem] = []
+        var isEmpty: Bool { [actors, episodes, films, shows, albums, artists, songs].allSatisfy(\.isEmpty) }
     }
 
     var body: some View {
@@ -37,24 +50,51 @@ struct SearchView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .navigationTitle("Search")
-            .searchable(text: $query, prompt: "Films, channels, music, books")
+            .searchable(text: $query, prompt: "Films, shows, music, podcasts, books")
             .onSubmit(of: .search) { remember(query) }
-            .searchScopes($scope) {
+            .searchScopes($scope, activation: .onSearchPresentation) {
                 ForEach(Scope.allCases) { Text($0.rawValue).tag($0) }
             }
+            .navigationDestination(for: PodcastRoute.self) { PodcastDestination(route: $0) }
             .navigationDestination(for: JellyfinItem.self) { JellyfinItemDestination(item: $0) }
-            .task(id: query) {
-                guard model.jellyfin.isConnected, !query.isEmpty else { found = []; searching = false; return }
-                searching = true
-                try? await Task.sleep(for: .milliseconds(300)) // debounce typing
-                guard !Task.isCancelled else { return }
-                let items = (try? await model.jellyfin.search(query)) ?? []
-                guard !Task.isCancelled else { return }
-                found = items
-                searching = false
-            }
+            .task(id: query) { await searchLibrary() }
+            .task(id: scope == .music ? query : "") { await searchMembers() }
             .tabChrome()
         }
+    }
+
+    private func searchLibrary() async {
+        found = Found()
+        guard model.jellyfin.isConnected, !query.isEmpty else { searching = false; return }
+        searching = true
+        try? await Task.sleep(for: .milliseconds(300)) // debounce typing
+        guard !Task.isCancelled else { return }
+        let jellyfin = model.jellyfin, term = query
+        async let actors = jellyfin.actors(term)
+        async let episodes = jellyfin.search(term, type: "Episode")
+        async let films = jellyfin.search(term, type: "Movie")
+        async let shows = jellyfin.search(term, type: "Series")
+        async let albums = jellyfin.search(term, type: "MusicAlbum")
+        async let artists = jellyfin.artists(term)
+        async let songs = jellyfin.search(term, type: "Audio")
+        let result = Found(actors: (try? await actors) ?? [], episodes: (try? await episodes) ?? [],
+                           films: (try? await films) ?? [], shows: (try? await shows) ?? [],
+                           albums: (try? await albums) ?? [], artists: (try? await artists) ?? [],
+                           songs: (try? await songs) ?? [])
+        guard !Task.isCancelled else { return }
+        found = result
+        searching = false
+    }
+
+    /// Only under Music: it asks musicbrainz.org.
+    private func searchMembers() async {
+        members = []
+        guard scope == .music, query.count > 2 else { return }
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled else { return }
+        let result = (try? await MusicBrainz.members(matching: query)) ?? []
+        guard !Task.isCancelled else { return }
+        members = result
     }
 
     private func remember(_ term: String) {
@@ -62,63 +102,116 @@ struct SearchView: View {
         recent = ([term] + others).prefix(6).joined(separator: "\n")
     }
 
+    private func shows(_ scopes: Scope...) -> Bool { scope == .all || scopes.contains(scope) }
+
+    private func has(_ text: String) -> Bool { text.localizedCaseInsensitiveContains(query) }
+
     private var channelMatches: [Channel] {
-        guard scope == .everything else { return [] }
-        return model.liveChannels.filter {
-            $0.name.localizedCaseInsensitiveContains(query) || ($0.now?.title.localizedCaseInsensitiveContains(query) ?? false)
-        }
+        guard shows(.video) else { return [] }
+        return model.liveChannels.filter { has($0.name) || has($0.now?.title ?? "") }
     }
 
     private var bookMatches: [ShelfBook] {
-        guard scope == .everything else { return [] }
-        return model.shelf.all.filter { $0.title.localizedCaseInsensitiveContains(query) || $0.author.localizedCaseInsensitiveContains(query) }
+        guard shows(.books) else { return [] }
+        return model.shelf.all.filter { has($0.title) || has($0.author) }
     }
 
-    private var libraryMatches: [JellyfinItem] {
-        switch scope {
-        case .everything: found
-        case .video: found.filter { ["Movie", "Series", "Episode"].contains($0.type) }
-        case .songs: found.filter { $0.type == "Audio" }
-        case .albums: found.filter { $0.type == "MusicAlbum" }
-        }
+    private var podcastMatches: [PodcastShow] {
+        guard shows(.podcasts) else { return [] }
+        return model.podcasts.shows.filter { has($0.title) || has($0.author) }
+    }
+
+    private var episodeMatches: [PodcastItem] {
+        guard shows(.podcasts) else { return [] }
+        return Array(model.podcasts.latest(limit: 2000).filter { has($0.title) }.prefix(25))
+    }
+
+    private var hasResults: Bool {
+        if !channelMatches.isEmpty || !bookMatches.isEmpty { return true }
+        if !podcastMatches.isEmpty || !episodeMatches.isEmpty { return true }
+        if scope == .all { return !found.isEmpty }
+        if scope == .video { return [found.actors, found.episodes, found.films, found.shows].contains { !$0.isEmpty } }
+        if scope == .music { return !members.isEmpty || [found.albums, found.artists, found.songs].contains { !$0.isEmpty } }
+        return false
     }
 
     @ViewBuilder private var matches: some View {
-        if !channelMatches.isEmpty {
-            Section { ForEach(channelMatches) { channel in
-                Button { remember(query); model.watchLive(channel) } label: { ChannelRow(channel: channel) }.buttonStyle(.plain)
-            } } header: { Eyebrow(text: "Live") }
-        }
-        if !libraryMatches.isEmpty {
-            Section { ForEach(libraryMatches) { item in
-                if item.type == "Series" {
-                    NavigationLink(value: item) { itemRow(item) }
-                } else if item.type == "MusicAlbum" {
-                    NavigationLink { JellyfinAlbumView(album: item) } label: { itemRow(item) }
-                } else {
-                    Button {
-                        remember(query)
-                        if item.type == "Audio" { model.playJellyfinTracks([item]) } else { model.playJellyfin(item) }
-                    } label: { itemRow(item) }.buttonStyle(.plain)
-                }
-            } } header: { Eyebrow(text: "Library") }
-        }
-        if !bookMatches.isEmpty {
+        if shows(.books) && !bookMatches.isEmpty {
             Section { ForEach(bookMatches) { book in
                 Button { remember(query); model.openBook = book } label: {
                     resultRow(title: book.title, subtitle: book.author, chip: "BOOK")
                 }.buttonStyle(.plain)
             } } header: { Eyebrow(text: "Books") }
         }
+        if shows(.video) {
+            library("Actors", found.actors)
+            library("Episodes", found.episodes)
+            library("Films", found.films)
+        }
+        if !channelMatches.isEmpty {
+            Section { ForEach(channelMatches) { channel in
+                Button { remember(query); model.watchLive(channel) } label: { ChannelRow(channel: channel) }.buttonStyle(.plain)
+            } } header: { Eyebrow(text: "Live TV") }
+        }
+        if shows(.video) { library("Shows", found.shows) }
+        if shows(.music) {
+            library("Albums", found.albums)
+            library("Artists", found.artists)
+            if scope == .music && !members.isEmpty {
+                Section { ForEach(members, id: \.self) { member in
+                    Button { query = member.band } label: {
+                        resultRow(title: member.person, subtitle: "Member of \(member.band)", chip: "MEMBER")
+                    }.buttonStyle(.plain)
+                } } header: { Eyebrow(text: "Band Members · from MusicBrainz") }
+            }
+            library("Songs", found.songs)
+        }
+        if !episodeMatches.isEmpty {
+            Section { ForEach(episodeMatches) { episode in
+                Button { remember(query); model.playPodcast(episode) } label: {
+                    resultRow(title: episode.title, subtitle: "", chip: "EPISODE")
+                }.buttonStyle(.plain)
+            } } header: { Eyebrow(text: "Podcast Episodes") }
+        }
+        if !podcastMatches.isEmpty {
+            Section { ForEach(podcastMatches) { show in
+                NavigationLink(value: PodcastRoute.show(show)) {
+                    resultRow(title: show.title, subtitle: show.author, chip: "PODCAST")
+                }
+            } } header: { Eyebrow(text: "Podcasts") }
+        }
         if searching {
             ProgressView().frame(maxWidth: .infinity)
-        } else if channelMatches.isEmpty && libraryMatches.isEmpty && bookMatches.isEmpty {
+        } else if !hasResults {
             ContentUnavailableView.search(text: query)
         }
     }
 
+    @ViewBuilder private func library(_ title: String, _ items: [JellyfinItem]) -> some View {
+        if !items.isEmpty {
+            Section { ForEach(items) { item in
+                switch item.type {
+                case "Series":
+                    NavigationLink(value: item) { itemRow(item) }
+                case "MusicAlbum":
+                    NavigationLink { JellyfinAlbumView(album: item) } label: { itemRow(item) }
+                case "Person":
+                    NavigationLink { AppearancesView(person: item) } label: { itemRow(item) }
+                case "MusicArtist":
+                    NavigationLink { ArtistAlbumsView(artist: item) } label: { itemRow(item) }
+                default:
+                    Button {
+                        remember(query)
+                        if item.type == "Audio" { model.playJellyfinTracks([item]) } else { model.playJellyfin(item) }
+                    } label: { itemRow(item) }.buttonStyle(.plain)
+                }
+            } } header: { Eyebrow(text: title) }
+        }
+    }
+
     private func itemRow(_ item: JellyfinItem) -> some View {
-        let chips: [String: String] = ["Movie": "FILM", "Series": "SHOW", "Episode": "EPISODE", "MusicAlbum": "ALBUM", "Audio": "SONG"]
+        let chips: [String: String] = ["Movie": "FILM", "Series": "SHOW", "Episode": "EPISODE", "MusicAlbum": "ALBUM", "Audio": "SONG",
+                                       "Person": "ACTOR", "MusicArtist": "ARTIST"]
         return resultRow(title: item.name, subtitle: item.seriesName ?? "", chip: chips[item.type] ?? "ITEM")
     }
 
@@ -133,5 +226,44 @@ struct SearchView: View {
             TypeChip(text: chip)
         }
         .contentShape(Rectangle())
+    }
+}
+
+/// What an actor is in.
+private struct AppearancesView: View {
+    var person: JellyfinItem
+    @Environment(AppModel.self) private var model
+    @State private var items: [JellyfinItem] = []
+
+    var body: some View {
+        List(items) { item in
+            if item.type == "Series" {
+                NavigationLink(value: item) { Text(item.name).font(.zCardTitle) }
+            } else {
+                Button { model.playJellyfin(item) } label: {
+                    VStack(alignment: .leading) {
+                        Text(item.name).font(.zCardTitle)
+                        Text(item.seriesName ?? item.productionYear.map(String.init) ?? "").font(.zCaption)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .navigationTitle(person.name)
+        .task { items = (try? await model.jellyfin.appearances(personID: person.id)) ?? [] }
+    }
+}
+
+private struct ArtistAlbumsView: View {
+    var artist: JellyfinItem
+    @Environment(AppModel.self) private var model
+    @State private var albums: [JellyfinItem] = []
+
+    var body: some View {
+        List(albums) { album in
+            NavigationLink(album.name) { JellyfinAlbumView(album: album) }
+        }
+        .navigationTitle(artist.name)
+        .task { albums = (try? await model.jellyfin.albums(by: artist)) ?? [] }
     }
 }

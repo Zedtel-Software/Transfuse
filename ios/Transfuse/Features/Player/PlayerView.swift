@@ -22,6 +22,7 @@ struct PlayerView: View {
     /// Jellyfin: the stream playing now (switching tracks can replace it).
     @State private var jellyfin: JellyfinStream?
     @State private var switchingTracks = false
+    @State private var pip = PictureInPicture()
     /// Subtitles from OpenSubtitles or a file, drawn over the video.
     @State private var external: ExternalSubtitles?
 
@@ -48,7 +49,7 @@ struct PlayerView: View {
     /// The real video when there is a stream, else the design's placeholder.
     @ViewBuilder private func surface(fullBleed: Bool) -> some View {
         if let engine {
-            PlayerLayerView(player: engine.player)
+            PlayerLayerView(player: engine.player, pip: pip)
                 .overlay(alignment: .bottom) { ExternalSubtitleOverlay(text: external?.text(at: position)) }
                 .overlay {
                     if let failure = engine.failure {
@@ -139,11 +140,12 @@ struct PlayerView: View {
         }
         .onChange(of: engine?.duration) { _, edge in
             // Live: the end of what the server has buffered is the live edge (Time Warp's range).
-            if video.isLive, let edge, edge > 0 { liveEdge = edge }
+            if video.isLive, let edge, edge > 0 { liveEdge = max(edge, position) }
         }
         .onChange(of: engine?.currentTime) { _, time in
             guard let time, abs(time - position) > 0.01 else { return }
             position = time
+            if video.isLive { liveEdge = max(liveEdge, time) }
             if let segment = currentSegment, model.autoSkip.contains(segment.kind) { skip(segment) }
         }
         .onChange(of: position) { _, new in
@@ -328,6 +330,9 @@ struct PlayerView: View {
                         Spacer()
                         GlassEffectContainer {
                             HStack(spacing: 9) {
+                                if pip.isSupported && engine != nil {
+                                    GlassCircleButton(systemImage: "pip.enter", label: "Picture in Picture") { pip.toggle() }
+                                }
                                 GlassCircleButton(systemImage: "airplayvideo", label: "AirPlay") { sheet = .airplay }
                                 moreMenu
                             }
@@ -444,6 +449,9 @@ struct PlayerView: View {
             Spacer()
             GlassEffectContainer {
                 HStack(spacing: 10) {
+                    if pip.isSupported && engine != nil {
+                        GlassCircleButton(systemImage: "pip.enter", size: 44, label: "Picture in Picture") { pip.toggle() }
+                    }
                     GlassCircleButton(systemImage: "airplayvideo", size: 44, label: "AirPlay") { sheet = .airplay }
                     if video.isLive {
                         GlassCircleButton(systemImage: "rectangle.split.2x2", size: 44, label: "Multiview") {
@@ -806,58 +814,38 @@ struct Scrubber: View {
     @State private var dragging = false
 
     var body: some View {
-        GeometryReader { geo in
-            let width = geo.size.width
-            ZStack(alignment: .leading) {
-                Capsule().fill(track).frame(height: liveEdge ? 10 : 6)
-                ForEach(segments, id: \.self) { segment in
-                    Rectangle()
-                        .fill(segment.kind == .commercial ? Palette.Zedtel.gold : Color.tile(hue: 200, brightness: 0.8))
-                        .frame(width: width * (segment.end - segment.start), height: 6)
-                        .offset(x: width * segment.start)
-                }
-                Capsule().fill(tint).frame(width: width * value, height: liveEdge ? 10 : 6)
-                ForEach(marks, id: \.self) { mark in
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(.white.opacity(mark < value ? 0.5 : 0.35))
-                        .frame(width: 2, height: 12)
-                        .offset(x: width * mark - 1)
-                }
-                if liveEdge {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Palette.live)
-                        .frame(width: 3, height: 22)
-                        .shadow(color: Palette.live, radius: 4)
-                        .offset(x: width - 3)
-                }
-                Circle()
-                    .fill(.white)
-                    .frame(width: liveEdge ? 22 : 16, height: liveEdge ? 22 : 16)
-                    .shadow(color: .black.opacity(0.5), radius: 4, y: 2)
-                    .overlay(Circle().strokeBorder(tint.opacity(liveEdge ? 0.4 : 0), lineWidth: 5).padding(-5))
-                    .offset(x: width * value - (liveEdge ? 11 : 8))
+        VStack(spacing: 2) {
+            Slider(value: Binding(get: { min(max(value, 0), 1) }, set: { value = $0 }), in: 0...1) { editing in
+                withAnimation(.easeOut(duration: 0.15)) { dragging = editing }
             }
-            .frame(maxHeight: .infinity)
+            .tint(tint)
             .overlay(alignment: .topLeading) {
-                if dragging, let trickplay, duration > 0, let tile = trickplay.tile(at: value * duration) {
-                    let previewWidth: CGFloat = 168
-                    let previewHeight = previewWidth * CGFloat(trickplay.height) / CGFloat(max(trickplay.width, 1))
-                    TrickplayPreview(trickplay: trickplay, tile: tile, width: previewWidth, time: value * duration)
-                        .offset(x: min(max(width * value - previewWidth / 2, 0), max(width - previewWidth, 0)),
-                                y: -(previewHeight + 14))
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
+                GeometryReader { geo in
+                    if dragging, let trickplay, duration > 0, let tile = trickplay.tile(at: value * duration) {
+                        let previewWidth: CGFloat = 168
+                        let previewHeight = previewWidth * CGFloat(trickplay.height) / CGFloat(max(trickplay.width, 1))
+                        TrickplayPreview(trickplay: trickplay, tile: tile, width: previewWidth, time: value * duration)
+                            .offset(x: min(max(geo.size.width * value - previewWidth / 2, 0), max(geo.size.width - previewWidth, 0)),
+                                    y: -(previewHeight + 14))
+                            .transition(.opacity)
+                    }
                 }
+                .allowsHitTesting(false)
             }
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { drag in
-                    if !dragging { withAnimation(.easeOut(duration: 0.15)) { dragging = true } }
-                    value = min(max(drag.location.x / width, 0), 1)
+            // Smart Skip segments, under the slider.
+            if !segments.isEmpty {
+                GeometryReader { geo in
+                    ForEach(segments, id: \.self) { segment in
+                        Capsule()
+                            .fill(segment.kind == .commercial ? Palette.Zedtel.gold : Color.tile(hue: 200, brightness: 0.8))
+                            .frame(width: geo.size.width * (segment.end - segment.start))
+                            .offset(x: geo.size.width * segment.start)
+                    }
                 }
-                .onEnded { _ in withAnimation(.easeOut(duration: 0.2)) { dragging = false } })
+                .frame(height: 3)
+            }
         }
-        .frame(height: 26)
+        .frame(minHeight: 26)
     }
 }
 

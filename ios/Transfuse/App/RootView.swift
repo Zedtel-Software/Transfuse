@@ -95,15 +95,26 @@ struct RootView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory {
-            MiniPlayerBar()
-        }
+        .modifier(MiniPlayerAccessory(shown: model.audio.current != nil))
         .tabViewSidebarHeader {
             TransfuseWordmark()
                 .padding(.vertical, 8)
         }
         .tabViewSidebarBottomBar {
             ProfileFooter()
+        }
+    }
+}
+
+/// The mini player, only while there's something to play.
+private struct MiniPlayerAccessory: ViewModifier {
+    var shown: Bool
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.1, *) {
+            content.tabViewBottomAccessory(isEnabled: shown) { MiniPlayerBar() }
+        } else {
+            content.tabViewBottomAccessory { MiniPlayerBar() }
         }
     }
 }

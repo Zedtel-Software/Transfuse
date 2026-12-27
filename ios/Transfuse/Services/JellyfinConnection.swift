@@ -320,6 +320,27 @@ final class JellyfinConnection {
                                                  limit: 40, searchTerm: term)).items
     }
 
+    func search(_ term: String, type: String) async throws -> [JellyfinItem] {
+        guard let api, !term.isEmpty else { return [] }
+        return try await api.items(JellyfinQuery(includeItemTypes: [type], limit: 25, searchTerm: term)).items
+    }
+
+    func actors(_ term: String) async throws -> [JellyfinItem] {
+        guard let api else { return [] }
+        return try await api.named("/Persons", term, extra: [URLQueryItem(name: "personTypes", value: "Actor")])
+    }
+
+    func artists(_ term: String) async throws -> [JellyfinItem] {
+        guard let api else { return [] }
+        return try await api.named("/Artists", term)
+    }
+
+    /// What an actor is in.
+    func appearances(personID: String) async throws -> [JellyfinItem] {
+        guard let api else { return [] }
+        return try await api.items(JellyfinQuery(includeItemTypes: ["Movie", "Series", "Episode"], personIDs: [personID])).items
+    }
+
     // MARK: Display helpers
 
     func details(_ item: JellyfinItem) async throws -> JellyfinItem {

@@ -186,6 +186,7 @@ final class PlaybackEngine {
 struct PlayerLayerView: UIViewRepresentable {
     var player: AVPlayer
     var fill = false
+    var pip: PictureInPicture? = nil
 
     final class LayerView: UIView {
         override static var layerClass: AnyClass { AVPlayerLayer.self }
@@ -196,6 +197,7 @@ struct PlayerLayerView: UIViewRepresentable {
         let view = LayerView()
         view.backgroundColor = .black
         view.playerLayer.player = player
+        pip?.attach(view.playerLayer)
         return view
     }
 

@@ -313,6 +313,7 @@ struct JellyfinQuery: Sendable {
     var genres: [String] = []
     var artistIDs: [String] = []
     var albumArtistIDs: [String] = []
+    var personIDs: [String] = []
     var filters: [String] = []
     var fields: [String] = JellyfinAPI.defaultFields
 
@@ -332,6 +333,7 @@ struct JellyfinQuery: Sendable {
         if !genres.isEmpty { q.append(URLQueryItem(name: "genres", value: genres.joined(separator: "|"))) }
         if !artistIDs.isEmpty { q.append(URLQueryItem(name: "artistIds", value: artistIDs.joined(separator: ","))) }
         if !albumArtistIDs.isEmpty { q.append(URLQueryItem(name: "albumArtistIds", value: albumArtistIDs.joined(separator: ","))) }
+        if !personIDs.isEmpty { q.append(URLQueryItem(name: "personIds", value: personIDs.joined(separator: ","))) }
         if !filters.isEmpty { q.append(URLQueryItem(name: "filters", value: filters.joined(separator: ","))) }
         return q
     }
@@ -510,6 +512,14 @@ struct JellyfinAPI: Sendable {
     func details(itemID: String) async throws -> JellyfinItem {
         let fields = Self.defaultFields + ["People", "Studios", "Taglines", "RemoteTrailers"]
         return try await get("/Items/\(itemID)", query: userQuery + [URLQueryItem(name: "fields", value: fields.joined(separator: ","))])
+    }
+
+    /// Actors or music artists matching a search (`/Persons`, `/Artists`).
+    func named(_ path: String, _ term: String, extra: [URLQueryItem] = []) async throws -> [JellyfinItem] {
+        let page: JellyfinItems = try await get(path, query: userQuery + extra + [
+            URLQueryItem(name: "searchTerm", value: term), URLQueryItem(name: "limit", value: "20"),
+        ])
+        return page.items
     }
 
     /// Genre names used by items of these types, for browse filters.

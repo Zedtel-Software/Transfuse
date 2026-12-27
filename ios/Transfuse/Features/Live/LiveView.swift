@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// Live TV. iPhone: design 1a "Live TV Guide" list. iPad: hero + now/next EPG grid (design 1a tvOS guide).
@@ -250,6 +251,18 @@ private struct LiveGuideGrid: View {
             .padding(.horizontal, 20)
             .frame(maxWidth: 640, alignment: .leading)
         }
+        .overlay(alignment: .trailing) {
+            // Only where there's room for it beside the text.
+            GeometryReader { geo in
+                let width = min(geo.size.width - 660, 560)
+                if width >= 260 {
+                    GuidePreview(channel: channel)
+                        .frame(width: width, height: width * 9 / 16)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .padding(.trailing, 24)
+                }
+            }
+        }
     }
 
     private var timeline: some View {
@@ -319,6 +332,60 @@ private struct LiveGuideGrid: View {
         .onTapGesture { withAnimation(.snappy) { focused = channel.key } }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(isFocused ? .isSelected : [])
+    }
+}
+
+/// The highlighted channel, playing muted. Tap to watch. Playlist channels only: on a Diffuse
+/// server a preview would take a tuner.
+private struct GuidePreview: View {
+    var channel: Channel
+    @Environment(AppModel.self) private var model
+    @State private var player: AVPlayer?
+    @State private var visible = false
+
+    /// nil stops the preview: off screen, or the full player is open.
+    private var url: URL? {
+        visible && model.playingVideo == nil && !model.showsMultiview ? channel.streamURL : nil
+    }
+
+    var body: some View {
+        Button { model.watchLive(channel) } label: {
+            ZStack {
+                Color.black
+                if let player {
+                    PlayerLayerView(player: player)
+                } else if channel.streamURL != nil {
+                    ProgressView().tint(.white)
+                } else {
+                    ChannelTile(channel: channel, size: 72)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.stroke, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Preview of \(channel.name), watch live")
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
+        .task(id: url) {
+            stop()
+            guard let url else { return }
+            // Don't start a stream for every row you pass over.
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            let next = AVPlayer(url: url)
+            next.isMuted = true
+            next.allowsExternalPlayback = false
+            next.preventsDisplaySleepDuringVideoPlayback = false
+            next.play()
+            player = next
+        }
+    }
+
+    private func stop() {
+        player?.pause()
+        player?.replaceCurrentItem(with: nil)
+        player = nil
     }
 }
 
