@@ -1,0 +1,43 @@
+# Builds started by hand in Codemagic, for when GitHub has no Mac free.
+workflows:
+  ios:
+    name: iOS build and tests
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: 26.3
+    scripts:
+      - name: Install XcodeGen
+        script: command -v xcodegen || brew install xcodegen
+      - name: Generate project
+        script: |
+          cd ios
+          {
+            echo "TRAKT_CLIENT_ID = ${TRAKT_CLIENT_ID:-}"
+            echo "TRAKT_CLIENT_SECRET = ${TRAKT_CLIENT_SECRET:-}"
+            echo "TVDB_API_KEY = ${TVDB_API_KEY:-}"
+            echo "OPENSUBTITLES_API_KEY = ${OPENSUBTITLES_API_KEY:-}"
+          } > Config/Secrets.xcconfig
+          xcodegen generate
+      - name: Build for the iOS Simulator
+        script: |
+          set -o pipefail
+          cd ios
+          xcodebuild build -project Transfuse.xcodeproj -scheme Transfuse \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO | tee build.log | { grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true; }
+      - name: Start a Diffuse server with recordings
+        script: ios/scripts/server-fixture.sh /tmp/diffuse-fixture
+      - name: Unit and server tests
+        script: |
+          set -o pipefail
+          cd ios
+          UDID=$(scripts/pick-simulator.sh "iPhone 17 Pro" || scripts/pick-simulator.sh "iPhone")
+          TEST_RUNNER_TRANSFUSE_TEST_SERVER=http://127.0.0.1:8000 \
+          TEST_RUNNER_TRANSFUSE_TEST_PASSWORD=ci-secret \
+          xcodebuild test -project Transfuse.xcodeproj -scheme Transfuse \
+            -destination "id=$UDID" -derivedDataPath build CODE_SIGN_IDENTITY=- \
+            | tee test.log | { grep -E "Test Case .*failed|error:|TEST (SUCCEEDED|FAILED)|Executed" || true; }
+    artifacts:
+      - ios/build.log
+      - ios/test.log
