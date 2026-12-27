@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="ios/Transfuse/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon.png" alt="Transfuse icon" width="128">
+  <img src=".github/logo.webp" alt="Transfuse logo" width="260">
 </p>
 
 <h1 align="center">Transfuse</h1>
