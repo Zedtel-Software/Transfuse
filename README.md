@@ -57,7 +57,7 @@ See the [app guide](ios/README.md) for connecting each source.
 
 ## Contributing
 
-We don't accept pull requests. This repository is published as snapshots from an internal one.
+Unfortunately, while we are always excited to see what the community has in store, due to the rise in supply-chain attacks, we don't accept pull requests. This repository is published as snapshots from an internal one.
 
 ## License
 
