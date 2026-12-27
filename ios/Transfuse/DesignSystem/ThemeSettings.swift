@@ -27,6 +27,11 @@ final class ThemeSettings {
         didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme") }
     }
 
+    /// The Live TV guide and player have their own look, whatever the app theme is.
+    var retroGuide: Bool {
+        didSet { UserDefaults.standard.set(retroGuide, forKey: "retroGuide") }
+    }
+
     var accent: AccentSwatch {
         didSet { UserDefaults.standard.set(accent.name, forKey: "accent") }
     }
@@ -41,14 +46,16 @@ final class ThemeSettings {
 
     init() {
         let defaults = UserDefaults.standard
-        theme = Theme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .modern
+        // Retromodern used to be an app theme: it's now the guide's.
+        let saved = Theme(rawValue: defaults.string(forKey: "theme") ?? "") ?? .modern
+        theme = saved == .retromodern ? .modern : saved
+        retroGuide = defaults.object(forKey: "retroGuide") as? Bool ?? (saved == .retromodern)
         accent = AccentSwatch.all.first { $0.name == defaults.string(forKey: "accent") } ?? .zedtel
         matchSystemAppearance = defaults.object(forKey: "matchSystem") as? Bool ?? true
         retroSounds = defaults.bool(forKey: "retroSounds")
     }
 
-    /// Retromodern applies only to the live guide and live player.
-    var isRetro: Bool { theme == .retromodern }
+    var isRetro: Bool { retroGuide }
 
     /// Hue used to tint the Retromodern guide; classic navy when the Zedtel default is chosen.
     var retroHue: Double { accent.isZedtel ? 255 : accent.hue }

@@ -514,6 +514,13 @@ struct TransfuseAPI: Sendable {
         return reply.hits
     }
 
+    /// The stations Diffuse provides; none when it has no provider set up.
+    func radioStations() async throws -> [ServerStation] {
+        struct Reply: Decodable { var stations: [ServerStation] }
+        let reply: Reply = try await get("/radio")
+        return reply.stations
+    }
+
     func guide(from: Date, to: Date, channel: String? = nil) async throws -> [ServerProgramme] {
         var query = [URLQueryItem(name: "from", value: ServerDate.string(from)), URLQueryItem(name: "to", value: ServerDate.string(to))]
         if let channel { query.append(URLQueryItem(name: "channel", value: channel)) }
@@ -680,4 +687,12 @@ struct TransfuseAPI: Sendable {
             #endif
         }
     }
+}
+
+struct ServerStation: Decodable, Identifiable, Hashable, Sendable {
+    var name: String
+    var genre: String
+    var url: URL
+    var kind: String?
+    var id: URL { url }
 }

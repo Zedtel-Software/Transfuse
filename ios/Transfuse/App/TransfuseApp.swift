@@ -26,6 +26,11 @@ struct TransfuseApp: App {
                 .task { await model.server.keepGuideFresh() }
                 .task { await model.iptv.keepFresh() }
                 .task { await model.pinepods.sync(model.podcasts) }
+                .task(id: model.audio.currentPodcast?.id) {
+                    guard let episode = model.audio.currentPodcast else { return }
+                    let found = await model.pinepods.segments(for: episode)
+                    if model.audio.currentPodcast?.id == episode.id { model.audio.segments = found }
+                }
                 // Progress made on other devices shows up when you come back to the app.
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
@@ -41,9 +46,9 @@ struct TransfuseApp: App {
                 .task(id: model.calibre.baseURL) { await model.calibre.refresh() }
                 .task { await model.push.resume() }
                 .task(id: PushSync(token: model.push.deviceToken, on: model.push.isOn, events: model.push.chosenEvents,
-                                   profile: model.profileName, connected: model.server.isConnected)) {
+                                   profile: model.activeProfile.serverName ?? model.profileName, connected: model.server.isConnected)) {
                     await model.server.syncPush(token: model.push.deviceToken, on: model.push.isOn,
-                                                events: model.push.chosenEvents, profile: model.profileName)
+                                                events: model.push.chosenEvents, profile: model.activeProfile.serverName ?? model.profileName)
                 }
                 .onChange(of: model.push.opened) { _, opened in
                     if let opened { model.openNotification(opened) }

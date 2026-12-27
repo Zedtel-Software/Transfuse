@@ -136,22 +136,31 @@ struct HeroBackdrop<Content: View>: View {
 
 struct LiveCard: View {
     var channel: Channel
+    @Environment(AppModel.self) private var model
+    @State private var art: URL?
+
+    /// Only when there's no picture of the programme.
+    @ViewBuilder private var logo: some View {
+        if let logo = channel.logo {
+            AsyncImage(url: logo) { $0.resizable().scaledToFit().padding(24) } placeholder: { Color.clear }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ArtPlaceholder()
                 .frame(width: 212, height: 120)
                 .overlay {
-                    if let art = channel.now?.artwork {
+                    if let art {
                         // Guide art is often a poster: show all of it over a filled copy.
                         AsyncImage(url: art) { image in
                             ZStack {
                                 image.resizable().scaledToFill().frame(width: 212, height: 120).blur(radius: 18).opacity(0.6)
                                 image.resizable().scaledToFit()
                             }
-                        } placeholder: { Color.clear }
-                    } else if let logo = channel.logo {
-                        AsyncImage(url: logo) { $0.resizable().scaledToFit().padding(24) } placeholder: { Color.clear }
+                        } placeholder: { logo }
+                    } else {
+                        logo
                     }
                 }
                 .frame(width: 212, height: 120)
@@ -163,6 +172,13 @@ struct LiveCard: View {
         }
         .frame(width: 212, alignment: .leading)
         .accessibilityElement(children: .combine)
+        .task(id: "\(channel.now?.title ?? "")|\(channel.now?.subtitle ?? "")|\(model.jellyfin.isConnected)") {
+            let now = channel.now
+            art = nil
+            let found = await model.jellyfin.artwork(show: now?.title ?? "", episode: now?.subtitle)
+            guard !Task.isCancelled else { return }
+            art = found ?? now?.artwork
+        }
     }
 }
 

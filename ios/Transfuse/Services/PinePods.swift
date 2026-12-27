@@ -11,6 +11,10 @@ struct PinePodsAPI: Sendable {
     struct Show: Decodable, Sendable {
         var podcastid: Int
         var feedurl: String
+        var podcastname: String?
+        var artworkurl: String?
+        var description: String?
+        var author: String?
     }
 
     struct Episode: Decodable, Sendable {
@@ -20,6 +24,27 @@ struct PinePodsAPI: Sendable {
         var completed: Bool?
         var isYoutube: Bool?
         var episodeduration: Double?
+        /// The server holds a copy of the audio.
+        var downloaded: Bool?
+        var episodetitle: String?
+        var episodedescription: String?
+        var episodeartwork: String?
+        var episodepubdate: String?
+    }
+
+    /// "2026-12-23T21:00:00", with or without a zone; a space is allowed for the T. UTC.
+    static func date(_ value: String) -> Date? {
+        let text = String(value.prefix(19)).replacingOccurrences(of: " ", with: "T")
+        return ISO8601DateFormatter().date(from: text + "Z")
+    }
+
+    /// A stretch PinePods marked, in seconds of its own copy of the audio.
+    struct Segment: Decodable, Hashable, Sendable {
+        var kind: String
+        var start_time: Double
+        var end_time: Double
+        /// "active" and "confirmed" are skipped; "pending" is waiting for review.
+        var status: String?
     }
 
     private struct AnyKey: CodingKey {
@@ -55,6 +80,23 @@ struct PinePodsAPI: Sendable {
         }
         var episode: Source
         var moments: [Moment]
+    }
+
+    /// The server's copy of an episode's audio. The player can't send headers, so the key is in the address.
+    func streamURL(episode: Episode, user: Int) -> URL? {
+        var root = base.absoluteString
+        while root.hasSuffix("/") { root.removeLast() }
+        var parts = URLComponents(string: root + "/api/data/stream/\(episode.episodeid)")
+        parts?.queryItems = [URLQueryItem(name: "api_key", value: key), URLQueryItem(name: "user_id", value: String(user))]
+        return parts?.url
+    }
+
+    /// The marked stretches, unless they were found on a different copy than the server now has.
+    func segments(episode: Episode, user: Int) async throws -> [Segment] {
+        struct Reply: Decodable { var segments: [Segment]; var ad_audio: String? }
+        let path = "/api/data/episode_skip_segments?episode_id=\(episode.episodeid)&user_id=\(user)"
+        let reply = try Self.decode(Reply.self, from: try await send(path))
+        return reply.ad_audio == "mismatch" ? reply.segments.filter { $0.kind != "ad" } : reply.segments
     }
 
     /// Searches what was said, across your transcribed episodes.

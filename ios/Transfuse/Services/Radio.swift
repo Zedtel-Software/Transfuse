@@ -15,6 +15,8 @@ struct WebRadioStation: Codable, Hashable, Identifiable, Sendable {
     /// VPN exit on the Diffuse server to listen through (nil = directly).
     var exit: String? = nil
     var addedAt: Date = Date()
+    /// Where a station list filed it ("terrestrial", "web", "cu"); added by hand, it has none.
+    var kind: String? = nil
 }
 
 enum RadioError: LocalizedError, Equatable {
@@ -29,6 +31,21 @@ enum RadioError: LocalizedError, Equatable {
         case .exitUnavailable: "This station is set to play through a VPN exit, but the Diffuse server isn't connected or no longer has that exit."
         }
     }
+}
+
+/// The sections stations are shown under, in order.
+enum RadioSectionKind: String, CaseIterable, Identifiable {
+    case terrestrial, web, cu
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .terrestrial: "Terrestrial"
+        case .web: "Web"
+        case .cu: "Cu!"
+        }
+    }
+    /// Anything unmarked or unknown is a web station.
+    init(_ value: String?) { self = value.flatMap(Self.init(rawValue:)) ?? .web }
 }
 
 /// Station links: playlists (.pls, .m3u) are read for their first stream; HLS and direct
@@ -48,6 +65,34 @@ enum RadioStreams {
             }
         }
         return files.keys.sorted().map { (files[$0]!, titles[$0]) }
+    }
+
+    /// A station directory: a site's stations.json, with internet streams under "web" and "cu",
+    /// and over-the-air frequencies heard through a receiver listed under "sites".
+    static func parseDirectory(_ data: Data) -> [(name: String, genre: String, url: URL, kind: String)] {
+        struct Directory: Decodable {
+            struct Site: Decodable { var name: String?; var stream: String? }
+            struct Entry: Decodable { var name: String; var genre: String?; var url: String?; var site: String?; var mhz: Double?; var mod: String? }
+            var sites: [String: Site]?
+            var terrestrial: [Entry]?
+            var web: [Entry]?
+            var cu: [Entry]?
+        }
+        guard let list = try? JSONDecoder().decode(Directory.self, from: data) else { return [] }
+        var out: [(String, String, URL, String)] = []
+        for (kind, entries) in [("web", list.web ?? []), ("cu", list.cu ?? [])] {
+            for entry in entries {
+                if let url = entry.url.flatMap(httpURL) { out.append((entry.name, entry.genre ?? "", url, kind)) }
+            }
+        }
+        for entry in list.terrestrial ?? [] {
+            guard let site = entry.site.flatMap({ list.sites?[$0] }), var stream = site.stream, let mhz = entry.mhz else { continue }
+            while stream.hasSuffix("/") { stream.removeLast() }
+            if let url = httpURL("\(stream)/tune?mhz=\(String(format: "%g", mhz))&mod=\(entry.mod ?? "wfm")") {
+                out.append((entry.name, "\(site.name ?? "Over the air") · \(String(format: "%g", mhz))", url, "terrestrial"))
+            }
+        }
+        return out
     }
 
     /// Plain or extended M3U: http lines, with #EXTINF titles.
@@ -118,6 +163,38 @@ final class RadioLibrary {
         var station = WebRadioStation(name: name.trimmingCharacters(in: .whitespaces), streamURL: url, genre: genre, exit: exit)
         let resolved = try await resolve(station)
         if station.name.isEmpty { station.name = resolved.title ?? url.host ?? "Radio" }
+        stations.append(station)
+        save()
+        return station
+    }
+
+    /// Adds every station a directory site lists. Nil when the address isn't one.
+    func addDirectory(_ address: String) async -> Int? {
+        var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.lowercased().hasPrefix("http") { text = "https://" + text }
+        guard var url = RadioStreams.httpURL(text), url.host?.contains(".") == true else { return nil }
+        if url.lastPathComponent != "stations.json" {
+            guard url.path.isEmpty || url.path == "/" else { return nil }
+            url = url.appending(path: "stations.json")
+        }
+        guard let data = try? await fetch(url) else { return nil }
+        let found = RadioStreams.parseDirectory(data)
+        guard !found.isEmpty else { return nil }
+        for station in found { keep(name: station.name, genre: station.genre, url: station.url, kind: station.kind) }
+        return found.count
+    }
+
+    /// Adds a station already known to be a stream, once.
+    @discardableResult
+    func keep(name: String, genre: String, url: URL, kind: String? = nil) -> WebRadioStation {
+        if let i = stations.firstIndex(where: { $0.streamURL == url }) {
+            if let kind, stations[i].kind != kind {
+                stations[i].kind = kind
+                save()
+            }
+            return stations[i]
+        }
+        let station = WebRadioStation(name: name, streamURL: url, genre: genre, kind: kind)
         stations.append(station)
         save()
         return station

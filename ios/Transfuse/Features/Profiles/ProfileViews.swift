@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// Rounded-square profile avatar with initial (design 13a/14a).
@@ -11,6 +12,13 @@ struct ProfileAvatar: View {
             .fill(RadialGradient(colors: [Color.tile(hue: profile.hue, brightness: 0.78), Color.tile(hue: profile.hue, brightness: 0.48)], center: UnitPoint(x: 0.35, y: 0.25), startRadius: 2, endRadius: size * 1.1))
             .frame(width: size, height: size)
             .overlay(Text(String(profile.name.prefix(1))).font(.zed(size * 0.41, .bold)).foregroundStyle(.white.opacity(0.92)))
+            .overlay {
+                if let image = profile.photo.flatMap(UIImage.init(data:)) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(width: size, height: size)
+                        .clipShape(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous))
+                }
+            }
             .overlay(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous).strokeBorder(.white.opacity(0.14), lineWidth: 1))
             .overlay(alignment: .bottomTrailing) {
                 if profile.isKid {
@@ -237,7 +245,11 @@ struct ManageProfilesView: View {
                 }
                 if model.profiles.count < 5 {
                     Button {
-                        model.profiles.append(Profile(name: "Guest", role: "Standard", hue: 300, isKid: false, hasPIN: false))
+                        var number = 1
+                        while model.profiles.contains(where: { $0.name == (number == 1 ? "Guest" : "Guest \(number)") }) { number += 1 }
+                        let guest = Profile(name: number == 1 ? "Guest" : "Guest \(number)", role: "Standard", hue: 300, isKid: false, hasPIN: false)
+                        model.profiles.append(guest)
+                        editing = guest
                     } label: {
                         HStack(spacing: 18) {
                             RoundedRectangle(cornerRadius: 15, style: .continuous)
@@ -288,15 +300,7 @@ struct ManageProfilesView: View {
         .fullScreenCover(item: $model.pendingPINProfile) { profile in
             PINEntryView(profile: profile)
         }
-        .alert("Edit Profile", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
-            Button("Make Kids Profile") { update { $0.isKid.toggle() } }
-            Button("Delete Profile", role: .destructive) {
-                if let editing { model.profiles.removeAll { $0.id == editing.id } }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(editing?.name ?? "")
-        }
+        .sheet(item: $editing) { ProfileEditor(original: $0) }
     }
 
     private var pinBinding: Binding<Bool> {
@@ -307,10 +311,81 @@ struct ManageProfilesView: View {
             }
         )
     }
+}
 
-    private func update(_ change: (inout Profile) -> Void) {
-        guard let editing, let index = model.profiles.firstIndex(where: { $0.id == editing.id }) else { return }
-        change(&model.profiles[index])
+/// Name, picture and kind of one profile.
+private struct ProfileEditor: View {
+    let original: Profile
+
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: Profile
+    @State private var picked: PhotosPickerItem?
+    @State private var taken = false
+
+    init(original: Profile) {
+        self.original = original
+        _draft = State(initialValue: original)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    VStack(spacing: 14) {
+                        ProfileAvatar(profile: draft, size: 110)
+                        PhotosPicker("Choose Photo", selection: $picked, matching: .images)
+                        if draft.photo != nil {
+                            Button("Remove Photo", role: .destructive) { draft.photo = nil; picked = nil }
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .frame(maxWidth: .infinity)
+                }
+                Section {
+                    TextField("Name", text: $draft.name)
+                } header: {
+                    Text("Name")
+                } footer: {
+                    if taken { Text("Another profile already has that name.").foregroundStyle(Palette.live) }
+                }
+                Section {
+                    Toggle("Kids Profile", isOn: $draft.isKid)
+                }
+                if model.profiles.count > 1 {
+                    Section {
+                        Button("Delete Profile", role: .destructive) { model.delete(original); dismiss() }
+                    }
+                }
+            }
+            .navigationTitle("Edit Profile")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        if model.save(draft, replacing: original) { dismiss() } else { taken = true }
+                    }
+                    .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .task(id: picked) {
+                guard let data = try? await picked?.loadTransferable(type: Data.self), let image = UIImage(data: data) else { return }
+                draft.photo = Self.thumbnail(image)
+            }
+        }
+    }
+
+    /// A 320-pixel square from the middle: enough for any avatar and small enough to keep in settings.
+    private static func thumbnail(_ image: UIImage) -> Data? {
+        let side: CGFloat = 320
+        let scale = side / max(1, min(image.size.width, image.size.height))
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).jpegData(withCompressionQuality: 0.8) { _ in
+            image.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))
+        }
     }
 }
 

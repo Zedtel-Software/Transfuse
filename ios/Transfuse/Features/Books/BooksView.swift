@@ -3,7 +3,7 @@ import SwiftUI
 /// Books library grid (design 3a iPad Books — Library).
 struct BooksView: View {
     enum Shelf: String, CaseIterable, Identifiable {
-        case reading = "Reading Now", discover = "Discover", collections = "Collections", finished = "Finished"
+        case reading = "Reading Now", discover = "Discover", libraries = "Libraries", collections = "Collections", finished = "Finished"
         var id: Self { self }
     }
 
@@ -30,7 +30,7 @@ struct BooksView: View {
                     ForEach(Shelf.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 420)
+                .frame(maxWidth: 520)
                 .padding(.top, 14)
 
                 LiveBooksShelf(shelf: shelf, showsCalibre: $showsCalibre).padding(.top, 26)
@@ -66,15 +66,15 @@ private struct LiveBooksShelf: View {
         case .reading: model.shelf.reading
         case .collections: model.shelf.all
         case .finished: model.shelf.finished
-        case .discover: []
+        case .discover, .libraries: []
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if shelf == .discover {
+            if shelf == .discover || shelf == .libraries {
                 if model.calibre.baseURL != nil {
-                    CalibreCatalogView(embedded: true)
+                    CalibreCatalogView(embedded: true, librariesOnly: shelf == .libraries)
                 } else {
                     connectPrompt
                 }

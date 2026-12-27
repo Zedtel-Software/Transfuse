@@ -15,6 +15,9 @@ final class PlaybackEngine {
     private(set) var duration: TimeInterval = 0
     private(set) var isBuffering = true
     private(set) var failure: String?
+    /// The video reached its end.
+    private(set) var ended = false
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
 
     /// The stream's own audio and subtitle tracks (HLS renditions or tracks in the file).
     struct MediaOption: Identifiable, Hashable {
@@ -62,6 +65,10 @@ final class PlaybackEngine {
             startTime = start
         }
 
+        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.ended = true }
+        }
+
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.update(time) }
         }
@@ -80,9 +87,20 @@ final class PlaybackEngine {
             },
             player.observe(\.timeControlStatus) { [weak self] player, _ in
                 let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
-                Task { @MainActor in self?.isBuffering = waiting }
+                Task { @MainActor in
+                    self?.isBuffering = waiting
+                    if waiting { await self?.endIfStuck() }
+                }
             },
         ]
+    }
+
+    /// Waiting for more within seconds of the end, with nothing more coming.
+    private func endIfStuck() async {
+        let at = currentTime
+        guard duration > 60, duration - at < 10 else { return }
+        try? await Task.sleep(for: .seconds(4))
+        if isBuffering && abs(currentTime - at) < 0.5 { ended = true }
     }
 
     private func seekToStart() {
@@ -189,6 +207,8 @@ final class PlaybackEngine {
         player.pause()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
         observations.forEach { $0.invalidate() }
         observations = []
         player.replaceCurrentItem(with: nil)

@@ -70,6 +70,14 @@ final class AudioPlayer {
     private(set) var streamTitle: String?
     @ObservationIgnored private let metadata = MetadataReceiver()
 
+    /// Ads and other marked stretches of the episode playing (from PinePods).
+    var segments: [PinePodsAPI.Segment] = []
+
+    /// An ad playing now that's still waiting for review, so it's offered rather than skipped.
+    var offeredAd: PinePodsAPI.Segment? {
+        segments.first { $0.kind == "ad" && $0.status == "pending" && position >= $0.start_time && position < $0.end_time - 1 }
+    }
+
     var currentPodcast: PodcastItem? {
         if case .podcast(let episode)? = current?.source { return episode }
         return nil
@@ -209,6 +217,7 @@ final class AudioPlayer {
     private func load(_ i: Int) {
         playQueue.move(to: i)
         position = 0
+        segments = []
         duration = queue[i].track.duration
         failure = nil
         stream = nil
@@ -265,6 +274,13 @@ final class AudioPlayer {
     private func tick(_ time: CMTime) {
         guard time.isNumeric else { return }
         position = time.seconds
+        if isPlaying, let skip = segments.first(where: {
+            ($0.status == nil || $0.status == "active" || $0.status == "confirmed") && $0.kind == "ad"
+                && position >= $0.start_time && position < $0.end_time - 1
+        }) {
+            seek(to: skip.end_time)
+            return
+        }
         if !isLive, let d = player.currentItem?.duration, d.isNumeric, d.seconds > 0 { duration = d.seconds }
         if let stream, isPlaying, Date().timeIntervalSince(lastReport) > 10 {
             lastReport = Date()

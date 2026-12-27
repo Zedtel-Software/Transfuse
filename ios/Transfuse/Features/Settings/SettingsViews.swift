@@ -120,9 +120,20 @@ struct AppearanceView: View {
 
                 Eyebrow(text: "Theme").padding(.top, 10)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 18)], spacing: 18) {
-                    ForEach(ThemeSettings.Theme.allCases) { theme in
+                    ForEach(ThemeSettings.Theme.allCases.filter { $0 != .retromodern }) { theme in
                         Button { withAnimation(.snappy) { settings.theme = theme } } label: {
                             ThemeCard(theme: theme, active: settings.theme == theme)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Eyebrow(text: "Guide theme").padding(.top, 18)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220), spacing: 18)], spacing: 18) {
+                    ForEach([ThemeSettings.Theme.modern, .retromodern]) { theme in
+                        let retro = theme == .retromodern
+                        Button { withAnimation(.snappy) { settings.retroGuide = retro } } label: {
+                            ThemeCard(theme: theme, active: settings.retroGuide == retro)
                         }
                         .buttonStyle(.plain)
                     }

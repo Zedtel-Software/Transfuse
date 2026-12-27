@@ -14,6 +14,11 @@ final class PinePodsTests: XCTestCase {
         XCTAssertEqual(PinePodsAPI.merge(local: 500, remote: 400, base: 300), 500)
     }
 
+    func testDates() {
+        XCTAssertEqual(PinePodsAPI.date("2026-12-23T21:00:00"), PinePodsAPI.date("2026-12-23 21:00:00+00:00"))
+        XCTAssertNotNil(PinePodsAPI.date("2026-12-23T21:00:00"))
+    }
+
     func testMixedKeyCasing() throws {
         let json = #"{"episodes":[{"Episodeid":7,"Episodeurl":"https://x.test/a.mp3","Listenduration":42,"Completed":false,"is_youtube":false,"Episodeduration":100}]}"#
         struct Reply: Decodable { var episodes: [PinePodsAPI.Episode] }

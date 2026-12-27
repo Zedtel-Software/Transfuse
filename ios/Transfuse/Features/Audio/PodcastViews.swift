@@ -597,6 +597,10 @@ struct LivePodcastPlayerView: View {
                         .background(Palette.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Palette.accent.opacity(0.35), lineWidth: 1))
                 }
+                if let ad = model.audio.offeredAd {
+                    Button("Skip Ad") { model.audio.seek(to: ad.end_time) }
+                        .font(.zed(14, .bold)).buttonStyle(.borderedProminent)
+                }
                 Button { showsSleep = true } label: {
                     Label(model.sleep.isActive ? "Sleep On" : "Sleep", systemImage: model.sleep.isActive ? "moon.zzz.fill" : "moon.zzz")
                         .font(.zed(13.5, .semibold))

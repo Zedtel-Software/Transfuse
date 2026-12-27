@@ -161,7 +161,7 @@ final class AppModel {
         let track = Track(title: episode.title, artist: show?.title ?? "", album: show?.title ?? "",
                           duration: episode.duration ?? 0, artwork: episode.artwork ?? show?.artwork)
         return AudioPlayer.Item(track: track, source: .podcast(episode), startAt: podcasts.resumePosition(episode),
-                                playbackURL: url == episode.audioURL ? nil : url)
+                                playbackURL: pinepods.stream(for: episode) ?? (url == episode.audioURL ? nil : url))
     }
 
     /// Plays a searched quote's episode from just before it was said.
@@ -341,8 +341,29 @@ final class AppModel {
 
     /// New recordings belong to the active profile; kids only ever see theirs and everyone's.
     private func syncServerProfile() {
-        server.profile = profileName
+        server.profile = activeProfile.serverName ?? profileName
         if isKidsMode { server.showsEveryone = false }
+    }
+
+    /// Renames a profile or changes its picture. False when another profile has the name.
+    @discardableResult
+    func save(_ changed: Profile, replacing old: Profile) -> Bool {
+        var new = changed
+        new.name = new.name.trimmingCharacters(in: .whitespaces)
+        guard let index = profiles.firstIndex(where: { $0.id == old.id }), !new.name.isEmpty,
+              !profiles.enumerated().contains(where: { $0.offset != index && $0.element.name.caseInsensitiveCompare(new.name) == .orderedSame })
+        else { return false }
+        if new.name != old.name { new.serverName = old.serverName ?? old.name }
+        let wasActive = old.name == profileName
+        profiles[index] = new
+        if wasActive { profileName = new.name }
+        return true
+    }
+
+    func delete(_ profile: Profile) {
+        guard profiles.count > 1 else { return }
+        profiles.removeAll { $0.id == profile.id }
+        if profile.name == profileName { profileName = profiles[0].name }
     }
 
     func choose(_ profile: Profile) {

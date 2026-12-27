@@ -75,6 +75,13 @@ struct PlayerView: View {
     }
 
     var body: some View {
+        screen
+        .overlay(alignment: .bottomTrailing) { upNextOverlay }
+        .task(id: [showsUpNextCard, isPlaying]) { await runCountdown() }
+        .onChange(of: engine?.ended) { _, ended in if ended == true { finish() } }
+    }
+
+    private var screen: some View {
         Group {
             if theme.isRetro && video.isLive {
                 RetroLivePlayer(video: video, position: $position, isPlaying: $isPlaying, shown: $showsChrome,
@@ -153,15 +160,6 @@ struct PlayerView: View {
         .onChange(of: position) { _, new in
             // Scrubbing, ±10 s, chapters and Smart Skip all move `position`; follow them.
             if let engine, abs(new - engine.currentTime) > 1.5 { engine.seek(to: new) }
-            // Jellyfin episodes roll into the next one.
-            if engine != nil, !video.isLive, duration > 1, duration - new < 0.75 {
-                if model.sleep.mode == .endOfEpisode {
-                    isPlaying = false
-                    model.sleep.expire()
-                } else if video.upNextID != nil {
-                    playNext()
-                }
-            }
         }
         .onChange(of: isPlaying) { _, playing in
             if playing { engine?.play(rate: speed) } else { engine?.pause() }
@@ -218,17 +216,47 @@ struct PlayerView: View {
 
     @State private var startedNext = false
 
-    /// Real episodes show Up Next for the last 30 s or during the outro; the demo always shows it.
+    @State private var keptWatching = false
+    @State private var countdown = 10
+
+    /// Over the closing credits (or the last 30 seconds) of an episode with a next one.
     private var showsUpNextCard: Bool {
-        guard video.upNext != nil else { return false }
-        guard video.upNextID != nil else { return currentSegment == nil }
+        guard video.upNextID != nil, !keptWatching, duration > 60, position > 1 else { return false }
         return duration - position <= 30 || currentSegment?.kind == .outro
     }
 
-    private var upNextCaption: String {
-        guard video.upNextID != nil else { return "Starts in 8s" }
-        let left = Int((duration - position).rounded(.up))
-        return left <= 10 ? "Starts in \(max(left, 0))s" : "Tap to play now"
+    @ViewBuilder private var upNextOverlay: some View {
+        if showsUpNextCard {
+            UpNextCard(title: video.upNext ?? "Next episode", artwork: video.upNextArtwork, countdown: countdown,
+                       onPlay: playNext, onDismiss: { keptWatching = true })
+                .padding(24)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+        }
+    }
+
+    /// Counts down on its own clock, so a stream that ends early can't leave it stuck.
+    private func runCountdown() async {
+        countdown = 10
+        guard showsUpNextCard, isPlaying, model.sleep.mode != .endOfEpisode else { return }
+        while countdown > 0 {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            countdown -= 1
+        }
+        playNext()
+    }
+
+    /// The end: the next episode, or back out.
+    private func finish() {
+        guard !video.isLive, !video.isGrowing else { return }
+        if model.sleep.mode == .endOfEpisode {
+            isPlaying = false
+            model.sleep.expire()
+        } else if video.upNextID != nil {
+            playNext()
+        } else {
+            dismiss()
+        }
     }
 
     private func playNext() {
@@ -418,11 +446,7 @@ struct PlayerView: View {
                     Spacer()
                     HStack(alignment: .bottom) {
                         Spacer()
-                        if showsUpNextCard, let upNext = video.upNext {
-                            UpNextCard(title: upNext, artwork: video.upNextArtwork, caption: upNextCaption) {
-                                if video.upNextID != nil { playNext() }
-                            }
-                        } else if let currentSegment, currentSegment.kind != .commercial {
+                        if !showsUpNextCard, let currentSegment, currentSegment.kind != .commercial {
                             skipButton
                         }
                     }
@@ -925,27 +949,33 @@ private struct TrickplayPreview: View {
 
 private struct UpNextCard: View {
     var title: String
-    var artwork: URL? = nil
-    var caption = "Starts in 8s"
-    var action: () -> Void = {}
+    var artwork: URL?
+    var countdown: Int
+    var onPlay: () -> Void
+    var onDismiss: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                RemoteArtwork(url: artwork, cornerRadius: 8).frame(width: 78, height: 44)
-                VStack(alignment: .leading, spacing: 3) {
-                    Eyebrow(text: "Up Next", color: .white.opacity(0.45), size: 9.5)
-                    Text(title).font(.zed(14, .semibold)).lineLimit(1)
-                    Text(caption).font(.zCaption).monospacedDigit().foregroundStyle(.white.opacity(0.45))
-                }
-                Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 10) {
+            RemoteArtwork(url: artwork, cornerRadius: 10).frame(width: 300, height: 169)
+            Eyebrow(text: "Next episode in \(countdown)s", color: .white.opacity(0.6), size: 10)
+            Text(title).font(.zed(15, .semibold)).lineLimit(2).foregroundStyle(.white)
+            HStack(spacing: 10) {
+                button("Play Next", foreground: .black, background: .white, action: onPlay)
+                button("Watch Credits", foreground: .white, background: .white.opacity(0.18), action: onDismiss)
             }
-            .foregroundStyle(.white)
-            .padding(12)
-            .frame(width: 280)
-            .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .padding(14)
+        .frame(width: 328)
+        .background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func button(_ title: String, foreground: Color, background: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.zed(14, .semibold)).foregroundStyle(foreground)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Up next: \(title). \(caption)")
     }
 }

@@ -18,8 +18,8 @@ struct RootView: View {
             }
         }
         .preferredColorScheme(ThemeSettings.shared.matchSystemAppearance ? nil : .dark)
-        .fullScreenCover(item: $model.playingVideo) { video in
-            PlayerView(video: video)
+        .fullScreenCover(isPresented: Binding(get: { model.playingVideo != nil }, set: { if !$0 { model.playingVideo = nil } })) {
+            if let video = model.playingVideo { PlayerView(video: video).id(video.id) }
         }
         .sheet(isPresented: $model.showsAudioPlayer) {
             AudioNowPlayingView()
@@ -127,7 +127,7 @@ private struct ProfileFooter: View {
             model.showsSettings = true
         } label: {
             HStack(spacing: 11) {
-                Avatar(name: model.profileName)
+                Avatar(name: model.profileName, photo: model.activeProfile.photo)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(model.profileName).font(.zed(14, .semibold)).foregroundStyle(Palette.textPrimary)
                     Text("Home").font(.zed(12)).foregroundStyle(Palette.textTertiary)
@@ -150,7 +150,7 @@ struct ProfileButton: View {
         Button {
             model.showsSettings = true
         } label: {
-            Avatar(name: model.profileName, size: 30)
+            Avatar(name: model.profileName, size: 30, photo: model.activeProfile.photo)
         }
         .accessibilityLabel("Profile and settings")
     }

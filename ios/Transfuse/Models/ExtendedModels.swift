@@ -77,6 +77,10 @@ struct Profile: Identifiable, Hashable, Codable {
     var hue: Double
     var isKid: Bool
     var hasPIN: Bool
+    /// A small JPEG; the initial is shown without one.
+    var photo: Data? = nil
+    /// The name the Diffuse server files this profile's recordings under, once renamed.
+    var serverName: String? = nil
     var id: String { name }
 }
 

@@ -31,8 +31,14 @@ struct RadioSection: View {
                 }
                 .padding(.horizontal, 20)
             } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 14)], spacing: 14) {
-                    ForEach(radio.stations) { station in
+                let groups = RadioSectionKind.allCases.map { kind in (kind, radio.stations.filter { RadioSectionKind($0.kind) == kind }) }
+                    .filter { !$0.1.isEmpty }
+                ForEach(groups, id: \.0) { kind, stations in
+                    if groups.count > 1 || kind != .web {
+                        Text(kind.title).font(.zed(18, .bold)).foregroundStyle(Palette.textPrimary).padding(.horizontal, 20)
+                    }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 14)], spacing: 14) {
+                    ForEach(stations) { station in
                         WebStationRow(station: station)
                             .contentShape(Rectangle())
                             .onTapGesture { tap(station) }
@@ -54,7 +60,8 @@ struct RadioSection: View {
                             .accessibilityHint(model.audio.currentRadio?.id == station.id ? "Pauses or resumes" : "Plays the station")
                     }
                 }
-                .padding(.horizontal, 20)
+                    .padding(.horizontal, 20)
+                }
             }
         }
         .sheet(isPresented: $adding) { StationEditor(station: nil) }
@@ -176,17 +183,31 @@ struct StationEditor: View {
     @State private var exit: String?
     @State private var saving = false
     @State private var failure: String?
+    @State private var source = Source.direct
+    @State private var provided: [ServerStation]?
+
+    private enum Source: String, CaseIterable { case diffuse = "Diffuse", direct = "Direct URL" }
 
     var body: some View {
         NavigationStack {
             Form {
+                if station == nil {
+                    Picker("Source", selection: $source) {
+                        ForEach(Source.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                }
+                if source == .diffuse {
+                    diffuseStations
+                } else {
                 Section {
                     TextField("https://stream.example.fm/live.mp3", text: $link)
                         .keyboardType(.URL).textContentType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
                 } header: {
                     Text("Stream Link")
                 } footer: {
-                    Text("Icecast / SHOUTcast streams, .pls and .m3u playlists, and HLS (.m3u8) all work.")
+                    Text("Icecast / SHOUTcast streams, .pls and .m3u playlists, and HLS (.m3u8) all work. A radio site that publishes its station list adds them all.")
                 }
                 Section("Station") {
                     TextField("Name (read from the playlist when empty)", text: $name)
@@ -204,6 +225,7 @@ struct StationEditor: View {
                         Text("Listen through one of your Diffuse server's VPN exits, e.g. for a station that only streams in its own country.")
                     }
                 }
+                }
                 if let failure {
                     Text(failure).font(.zCaption).foregroundStyle(Palette.live)
                 }
@@ -213,8 +235,11 @@ struct StationEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    if saving { ProgressView() } else { Button(station == nil ? "Add" : "Save", action: save).disabled(RadioLibrary.link(from: link) == nil) }
+                    if source == .diffuse { EmptyView() } else if saving { ProgressView() } else { Button(station == nil ? "Add" : "Save", action: save).disabled(RadioLibrary.link(from: link) == nil) }
                 }
+            }
+            .task(id: source) {
+                if source == .diffuse, model.server.isConnected { provided = await model.server.radioStations() }
             }
             .onAppear {
                 guard let station else { return }
@@ -226,6 +251,44 @@ struct StationEditor: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder private var diffuseStations: some View {
+        if !model.server.isConnected {
+            Text("Connect a Diffuse server in Settings to use its stations.")
+        } else if let provided {
+            if provided.isEmpty {
+                Text("This Diffuse server has no radio stations set up.")
+            } else {
+                Section {
+                    Button("Add All \(provided.count)") {
+                        for item in provided { model.radio.keep(name: item.name, genre: item.genre, url: item.url, kind: item.kind) }
+                        dismiss()
+                    }
+                }
+                ForEach(RadioSectionKind.allCases) { kind in
+                    let listed = provided.filter { RadioSectionKind($0.kind) == kind }
+                    if !listed.isEmpty {
+                        Section(kind.title) {
+                            ForEach(listed) { item in
+                                Button {
+                                    let added = model.radio.keep(name: item.name, genre: item.genre, url: item.url, kind: item.kind)
+                                    dismiss()
+                                    model.playRadio(added)
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(item.name).foregroundStyle(Palette.textPrimary)
+                                        if !item.genre.isEmpty { Text(item.genre).font(.zCaption).foregroundStyle(Palette.textSecondary) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            ProgressView()
+        }
     }
 
     private func save() {
@@ -244,6 +307,10 @@ struct StationEditor: View {
         saving = true
         Task {
             defer { saving = false }
+            if await model.radio.addDirectory(link) != nil {
+                dismiss()
+                return
+            }
             do {
                 var added = try await model.radio.add(name: name, address: link, genre: genre, exit: exit)
                 if let art {

@@ -27,7 +27,7 @@ struct PinePodsSettingsView: View {
                         Button("Sync Now") { Task { await model.pinepods.sync(model.podcasts) } }
                             .disabled(model.pinepods.syncing)
                         Button("Disconnect", role: .destructive) {
-                            model.pinepods.disconnect()
+                            model.pinepods.disconnect(model.podcasts)
                             key = ""
                         }
                     }

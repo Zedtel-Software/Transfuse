@@ -51,6 +51,35 @@ final class PodcastLibrary {
         for show in shows { episodesByFeed[show.id] = loadCache(show) }
     }
 
+    // MARK: Shows from a sync server
+
+    /// Shows whose episodes come from the server, so their feeds aren't read.
+    private var managed: Set<String> {
+        get { Set(defaults.stringArray(forKey: "PodcastManaged") ?? []) }
+        set { defaults.set(Array(newValue), forKey: "PodcastManaged") }
+    }
+
+    func adopt(_ show: PodcastShow, episodes: [PodcastItem]) {
+        // Keep the ids positions are saved under, and what the server doesn't carry.
+        let known = Dictionary((episodesByFeed[show.id] ?? []).map { ($0.audioURL, $0) }, uniquingKeysWith: { first, _ in first })
+        let merged = episodes.map { item -> PodcastItem in
+            guard let old = known[item.audioURL] else { return item }
+            var item = item
+            item.id = old.id
+            item.chaptersURL = old.chaptersURL
+            item.transcripts = old.transcripts
+            return item
+        }
+        if let index = shows.firstIndex(where: { $0.id == show.id }) { shows[index] = show } else { shows.append(show) }
+        managed.insert(show.id)
+        failures[show.id] = nil
+        store(merged, for: show)
+        saveShows()
+    }
+
+    /// Back to reading the feeds ourselves.
+    func releaseManaged() { managed = [] }
+
     // MARK: Following
 
     func isFollowing(_ feedURL: URL) -> Bool { shows.contains { $0.feedURL == feedURL } }
@@ -95,7 +124,8 @@ final class PodcastLibrary {
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
-        for show in shows {
+        let fromServer = managed
+        for show in shows where !fromServer.contains(show.id) {
             do {
                 let feed = try PodcastFeed.parse(try await fetch(try routed(show.feedURL, for: show)), feedURL: show.feedURL)
                 if let index = shows.firstIndex(where: { $0.id == show.id }) { shows[index] = feed.show }

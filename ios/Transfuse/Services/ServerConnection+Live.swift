@@ -23,6 +23,11 @@ extension ServerConnection {
         return (try? await api.quotes(term)) ?? []
     }
 
+    func radioStations() async -> [ServerStation] {
+        guard let api else { return [] }
+        return (try? await api.radioStations()) ?? []
+    }
+
     /// Keeps the lineup's progress current; reloads the guide every 15 minutes. Run from a `.task`.
     func keepGuideFresh() async {
         while !Task.isCancelled {

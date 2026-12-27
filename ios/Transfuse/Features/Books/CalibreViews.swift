@@ -147,6 +147,8 @@ struct CalibreCatalogView: View {
     var title: String? = nil
     /// Inside the Books tab (no own title or search bar).
     var embedded = false
+    /// Show the server's libraries instead of the ways to browse one.
+    var librariesOnly = false
 
     @Environment(AppModel.self) private var model
     @State private var feed: OPDSFeed?
@@ -159,7 +161,28 @@ struct CalibreCatalogView: View {
     @State private var selected: OPDSEntry?
 
     private var calibre: CalibreConnection { model.calibre }
-    private var navigation: [OPDSEntry] { entries.filter { $0.acquisitions.isEmpty && $0.navigation != nil } }
+    private var navigation: [OPDSEntry] {
+        let all = entries.filter { $0.acquisitions.isEmpty && $0.navigation != nil }
+        guard embedded else { return all }
+        let libraries = all.filter { $0.title.hasPrefix(Self.libraryPrefix) }
+        guard librariesOnly else { return all.filter { !$0.title.hasPrefix(Self.libraryPrefix) } }
+        // Calibre lists only the other libraries; put the one you're connected to first.
+        var current: [OPDSEntry] = []
+        if var first = libraries.first, let address = calibre.baseURL {
+            first.id = "current"
+            first.title = calibre.name
+            first.summary = "The library you're connected to"
+            first.navigation = address
+            current = [first]
+        }
+        return current + libraries.map { entry in
+            var entry = entry
+            entry.title = String(entry.title.dropFirst(Self.libraryPrefix.count))
+            entry.summary = ""
+            return entry
+        }
+    }
+    private static let libraryPrefix = "Library: "
     private var books: [OPDSEntry] { (results ?? entries).filter { !$0.acquisitions.isEmpty } }
 
     var body: some View {
@@ -171,7 +194,7 @@ struct CalibreCatalogView: View {
 
     @ViewBuilder private var content: some View {
         let body = VStack(alignment: .leading, spacing: 18) {
-            if embedded {
+            if embedded && !librariesOnly {
                 TextField("Search \(calibre.name)", text: $query)
                     .textFieldStyle(.roundedBorder)
                     .submitLabel(.search)

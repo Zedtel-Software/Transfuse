@@ -346,6 +346,7 @@ struct Avatar: View {
     var name: String
     var hue: Double = 165
     var size: CGFloat = 34
+    var photo: Data? = nil
 
     var body: some View {
         Circle()
@@ -355,6 +356,11 @@ struct Avatar: View {
             ))
             .frame(width: size, height: size)
             .overlay(Text(String(name.prefix(1))).font(.zed(size * 0.42, .bold)).foregroundStyle(.white))
+            .overlay {
+                if let image = photo.flatMap(UIImage.init(data:)) {
+                    Image(uiImage: image).resizable().scaledToFill().frame(width: size, height: size).clipShape(Circle())
+                }
+            }
             .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: 1))
             .accessibilityLabel(name)
     }

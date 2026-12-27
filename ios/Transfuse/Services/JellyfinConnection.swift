@@ -24,6 +24,8 @@ final class JellyfinConnection {
 
     private(set) var libraries: [JellyfinItem] = []
     private(set) var continueWatching: [JellyfinItem] = []
+    /// Answers of `artwork(show:episode:)`, misses included.
+    @ObservationIgnored private var liveArtwork: [String: URL?] = [:]
     private(set) var nextUp: [JellyfinItem] = []
     private(set) var latestMovies: [JellyfinItem] = []
     private(set) var latestEpisodes: [JellyfinItem] = []
@@ -587,6 +589,34 @@ final class JellyfinConnection {
     func playable(id: String, at time: TimeInterval) async throws -> PlayableVideo {
         guard let api else { throw ServerError(status: 0, message: "Not signed in to Jellyfin.") }
         return try await playable(api.item(id), at: time)
+    }
+
+    /// A picture for something on Live TV, from the library: the episode's own if its title
+    /// matches, else the show's or film's.
+    func artwork(show: String, episode: String?) async -> URL? {
+        guard let api, token != nil else { return nil }
+        let key = show + "|" + (episode ?? "")
+        if let known = liveArtwork[key] { return known }
+        func same(_ a: String, _ b: String) -> Bool {
+            a.compare(b, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        }
+        do {
+            var url: URL?
+            if let episode, !episode.isEmpty {
+                let found = try await search(episode, type: "Episode")
+                if let match = found.first(where: { same($0.name, episode) && same($0.seriesName ?? "", show) }) {
+                    url = api.posterURL(match, maxWidth: 500)
+                }
+            }
+            if url == nil {
+                let found = try await search(show, type: "Series") + search(show, type: "Movie")
+                if let match = found.first(where: { same($0.name, show) }) { url = api.backdropURL(match, maxWidth: 700) }
+            }
+            liveArtwork[key] = .some(url)
+            return url
+        } catch {
+            return nil
+        }
     }
 
     /// The next episode, ready to play (Up Next).

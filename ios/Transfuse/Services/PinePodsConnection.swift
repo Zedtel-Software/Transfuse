@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// Keeps the podcast library in step with a PinePods server: follows what you follow there,
-/// brings positions over, and sends back where you got to.
+/// The podcast library from a PinePods server: its shows, episodes, text and audio, with
+/// positions kept in step both ways.
 @MainActor
 @Observable
 final class PinePodsConnection {
@@ -34,7 +34,8 @@ final class PinePodsConnection {
         await sync(library)
     }
 
-    func disconnect() {
+    func disconnect(_ library: PodcastLibrary) {
+        library.releaseManaged()
         Keychain.delete(account: Self.account)
         UserDefaults.standard.removeObject(forKey: "pinepodsURL")
         UserDefaults.standard.removeObject(forKey: "pinepodsAgreed")
@@ -52,21 +53,28 @@ final class PinePodsConnection {
             let id = try await api.userID()
             user = id
             let shows = try await api.shows(user: id)
-            var followed = 0, failed = 0
+            var synced = 0, failed = 0
             for show in shows {
                 guard let feed = URL(string: show.feedurl) else { continue }
-                if !library.isFollowing(feed) {
-                    do { try await library.follow(address: show.feedurl) } catch { failed += 1; continue }
-                }
-                followed += 1
-                let listed = (try? await api.episodes(user: id, show: show.podcastid)) ?? []
+                guard let listed = try? await api.episodes(user: id, show: show.podcastid) else { failed += 1; continue }
                 for episode in listed { episodes[episode.episodeurl] = episode }
+                let items = listed.compactMap { e -> PodcastItem? in
+                    guard let audio = URL(string: e.episodeurl) else { return nil }
+                    return PodcastItem(id: e.episodeurl, feedURL: feed, title: e.episodetitle ?? "Episode",
+                                       summary: e.episodedescription ?? "", published: e.episodepubdate.flatMap(PinePodsAPI.date),
+                                       duration: e.episodeduration.flatMap { $0 > 0 ? $0 : nil }, audioURL: audio,
+                                       artwork: e.episodeartwork.flatMap { URL(string: $0) })
+                }
+                library.adopt(PodcastShow(feedURL: feed, title: show.podcastname ?? feed.host() ?? "Podcast",
+                                          author: show.author ?? "", summary: show.description ?? "",
+                                          artwork: show.artworkurl.flatMap { URL(string: $0) }), episodes: items)
+                synced += 1
                 for local in library.episodesByFeed[feed.absoluteString] ?? [] {
                     guard let remote = episodes[local.audioURL.absoluteString] else { continue }
                     await reconcile(local, with: remote, library: library, api: api, user: id)
                 }
             }
-            status = "\(followed) shows synced" + (failed > 0 ? ", \(failed) feeds didn't load" : "")
+            status = "\(synced) shows from PinePods" + (failed > 0 ? ", \(failed) didn't load" : "")
         } catch {
             status = error.localizedDescription
         }
@@ -111,6 +119,17 @@ final class PinePodsConnection {
         var all = agreed
         all[key] = position
         UserDefaults.standard.set(all, forKey: "pinepodsAgreed")
+    }
+
+    /// The server's copy, when it has one: ad times only fit that copy.
+    func stream(for item: PodcastItem) -> URL? {
+        guard let api, let user, let episode = episodes[item.audioURL.absoluteString], episode.downloaded == true else { return nil }
+        return api.streamURL(episode: episode, user: user)
+    }
+
+    func segments(for item: PodcastItem) async -> [PinePodsAPI.Segment] {
+        guard stream(for: item) != nil, let api, let user, let episode = episodes[item.audioURL.absoluteString] else { return [] }
+        return (try? await api.segments(episode: episode, user: user)) ?? []
     }
 
     /// Called as an episode plays; sends at most every 15 seconds.
