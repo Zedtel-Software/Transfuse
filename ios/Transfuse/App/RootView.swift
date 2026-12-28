@@ -94,7 +94,8 @@ struct RootView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
-        .tabBarMinimizeBehavior(.onScrollDown)
+        // On iPhone a shrunken bar puts the mini player beside the tab button, where it catches the tap.
+        .tabBarMinimizeBehavior(UIDevice.current.userInterfaceIdiom == .phone ? .never : .onScrollDown)
         .modifier(MiniPlayerAccessory(shown: model.audio.current != nil))
         .tabViewSidebarHeader {
             TransfuseWordmark()

@@ -286,9 +286,18 @@ final class AppModel {
 
     // MARK: Audio
 
-    var eqEnabled = true
-    var eqPresetName = "Custom"
-    var eqBands: [Double] = [3, 5, 2, -1, 0, 2, 4, 3, 1, -2]
+    var eqEnabled = UserDefaults.standard.object(forKey: "eqEnabled") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(eqEnabled, forKey: "eqEnabled"); applyEQ() }
+    }
+    var eqPresetName = UserDefaults.standard.string(forKey: "eqPreset") ?? "Flat" {
+        didSet { UserDefaults.standard.set(eqPresetName, forKey: "eqPreset") }
+    }
+    var eqBands: [Double] = (UserDefaults.standard.array(forKey: "eqBands") as? [Double]) ?? Array(repeating: 0, count: 10) {
+        didSet { UserDefaults.standard.set(eqBands, forKey: "eqBands"); applyEQ() }
+    }
+    private func applyEQ() {
+        EQSettings.shared.set(eqEnabled ? eqBands : Array(repeating: 0, count: 10))
+    }
     var showsPodcastPlayer = false
 
     func applyEQ(_ preset: EQPreset) {

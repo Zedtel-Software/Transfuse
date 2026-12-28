@@ -36,7 +36,9 @@ struct LiveMenu: View {
     var body: some View {
         Menu {
             NavigationLink(value: LiveRoute.dvr) { Label("DVR Recordings", systemImage: "record.circle") }
-            Button { model.showsMultiview = true } label: { Label("Multiview", systemImage: "rectangle.split.2x2") }
+            if UIDevice.current.userInterfaceIdiom != .phone {
+                Button { model.showsMultiview = true } label: { Label("Multiview", systemImage: "rectangle.split.2x2") }
+            }
             Button { model.showsRemote = true } label: { Label("Remote for Other Players", systemImage: "appletvremote.gen4") }
             NavigationLink(value: LiveRoute.lineup) { Label("Channel Lineup", systemImage: "list.number") }
             NavigationLink(value: LiveRoute.favorites) { Label("Manage Favorites", systemImage: "star") }
@@ -113,8 +115,13 @@ private struct LiveList: View {
     }
 
     private func featuredCard(_ channel: Channel) -> some View {
-        ArtPlaceholder(cornerRadius: 18)
-            .frame(height: 180)
+        Group {
+            if channel.streamURL != nil {
+                GuidePreview(channel: channel).allowsHitTesting(false).aspectRatio(16 / 9, contentMode: .fit)
+            } else {
+                ArtPlaceholder(cornerRadius: 18).frame(height: 180)
+            }
+        }
             .overlay {
                 LinearGradient(
                     stops: [.init(color: Palette.background.opacity(0.9), location: 0.08), .init(color: .clear, location: 0.7)],

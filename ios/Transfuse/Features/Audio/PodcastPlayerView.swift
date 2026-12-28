@@ -21,10 +21,12 @@ struct LyricsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var lyrics: JellyfinLyrics?
     @State private var loading = false
+    @State private var found: [String] = []
 
+    private var song: String? { model.audio.isLive ? model.audio.streamTitle : nil }
     private var jellyfinID: String? { model.audio.current?.track.jellyfinID }
     private var lines: [String] {
-        return lyrics?.lyrics.map(\.text) ?? []
+        return model.audio.isLive ? found : lyrics?.lyrics.map(\.text) ?? []
     }
     /// The highlighted line: from the clock for synced lyrics, none for plain ones.
     private var current: Int? {
@@ -59,7 +61,8 @@ struct LyricsView: View {
                     VStack(spacing: 10) {
                         Image(systemName: "quote.bubble").font(.system(size: 34)).foregroundStyle(.white.opacity(0.5))
                         Text("No lyrics for this song").font(.zed(19, .bold))
-                        Text("Jellyfin shows lyrics from .lrc or .txt files beside the song, or from a lyrics plugin.")
+                        Text(model.audio.isLive ? (song.map { "LRCLIB has none for “\($0)”." } ?? "This station isn't saying what's playing.")
+                             : "Jellyfin shows lyrics from .lrc or .txt files beside the song, or from a lyrics plugin.")
                             .font(.zed(13.5)).multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.55))
                     }
                     .padding(.horizontal, 40)
@@ -91,7 +94,9 @@ struct LyricsView: View {
             }
 
             VStack(spacing: 20) {
-                ProgressTrack(value: model.audioPosition / max(model.nowPlaying.duration, 1), height: 5, tint: .white)
+                if !model.audio.isLive {
+                    ProgressTrack(value: model.audioPosition / max(model.nowPlaying.duration, 1), height: 5, tint: .white)
+                }
                 HStack {
                     Label(lyrics.map { $0.isSynced ? "Synced" : "Lyrics" } ?? "Lyrics", systemImage: "quote.bubble.fill")
                         .font(.zed(13, .bold))
@@ -122,6 +127,13 @@ struct LyricsView: View {
             }
             .padding(.horizontal, 26)
             .padding(.bottom, 30)
+        }
+        .task(id: song) {
+            found = []
+            guard let song else { return }
+            loading = true
+            let lines = await RadioLyrics.lines(for: song)
+            if !Task.isCancelled { found = lines; loading = false }
         }
         .foregroundStyle(.white)
         .background {

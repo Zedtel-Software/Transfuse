@@ -24,7 +24,9 @@ struct AudioNowPlayingView: View {
                 }
                 Spacer()
                 Menu {
-                    Button { showsEQ = true } label: { Label("Equalizer", systemImage: "slider.vertical.3") }
+                    if !live {
+                        Button { showsEQ = true } label: { Label("Equalizer", systemImage: "slider.vertical.3") }
+                    }
                     Button { showsLyrics = true } label: { Label("Lyrics", systemImage: "quote.bubble") }
                     Button { showsAirPlay = true } label: { Label("AirPlay & Output", systemImage: "airplayaudio") }
                     if let item = model.audio.currentJellyfinItem {
@@ -41,10 +43,11 @@ struct AudioNowPlayingView: View {
             }
             .padding(.top, 12)
 
+            Spacer(minLength: 16)
+
             RemoteArtwork(url: track.artwork, cornerRadius: 18, hue: 165)
                 .aspectRatio(1, contentMode: .fit)
                 .shadow(color: .black.opacity(0.35), radius: 30, y: 20)
-                .padding(.top, 34)
                 .frame(maxWidth: 520)
 
             HStack {
@@ -120,7 +123,9 @@ struct AudioNowPlayingView: View {
                 HStack {
                     utility("quote.bubble", label: "Lyrics") { showsLyrics = true }
                     utility("airplayaudio", label: "AirPlay") { showsAirPlay = true }
-                    utility("slider.vertical.3", label: "Equalizer") { showsEQ = true }
+                    if !live {
+                        utility("slider.vertical.3", label: "Equalizer") { showsEQ = true }
+                    }
                 }
                 .frame(height: 56)
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))

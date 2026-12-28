@@ -44,22 +44,6 @@ struct RetroPalette {
     }
 }
 
-/// VHS scanlines + vignette.
-struct VHSOverlay: View {
-    var body: some View {
-        Canvas { context, size in
-            var y: CGFloat = 0
-            while y < size.height {
-                context.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1)), with: .color(.black.opacity(0.09)))
-                y += 3
-            }
-        }
-        .overlay(RadialGradient(colors: [.clear, Color(hex: 0x0A081E).opacity(0.55)], center: .center, startRadius: 160, endRadius: 700))
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
 /// The oval swoosh with the Zedtel mark.
 struct RetroOval: View {
     var palette: RetroPalette
@@ -164,7 +148,10 @@ struct RetroGuideView: View {
         GeometryReader { geo in
             let compact = geo.size.width < 600
             VStack(spacing: 0) {
-                banner(compact: compact).frame(height: compact ? 210 : 288)
+                if compact, let current, current.streamURL != nil {
+                    GuidePreview(channel: current).aspectRatio(16 / 9, contentMode: .fit).padding(.horizontal, 10).padding(.bottom, 6)
+                }
+                banner(compact: compact).frame(height: compact ? 190 : 288)
                 timeHeader(compact: compact)
                 ScrollView {
                     VStack(spacing: 4) {
@@ -180,7 +167,6 @@ struct RetroGuideView: View {
                             onFav: { favoritesOnly.toggle() })
             }
             .background(LinearGradient(colors: [palette.backgroundTop, palette.backgroundBottom], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
-            .overlay { VHSOverlay().ignoresSafeArea() }
         }
         .environment(\.colorScheme, .dark)
         .navigationDestination(item: $info) { ProgramInfoView(channel: $0) }
@@ -413,7 +399,6 @@ struct RetroLivePlayer: View {
                 .opacity(shown ? 1 : 0)
                 .allowsHitTesting(shown)
             }
-            .overlay { VHSOverlay().ignoresSafeArea() }
         }
         .environment(\.colorScheme, .dark)
     }

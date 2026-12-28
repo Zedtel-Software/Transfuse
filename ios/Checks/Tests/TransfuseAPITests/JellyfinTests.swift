@@ -59,6 +59,12 @@ final class JellyfinUnitTests: XCTestCase {
         XCTAssertEqual(skips[1].end, 1, accuracy: 1e-9)
     }
 
+    func testDecodesTrickplayManifest() throws {
+        let json = #"{"Id":"a","Name":"E","Type":"Episode","Trickplay":{"FB52db":{"320":{"Width":320,"Height":180,"TileWidth":10,"TileHeight":10,"ThumbnailCount":66,"Interval":10000,"Bandwidth":1}}}}"#
+        let item = try JSONDecoder.jellyfin.decode(JellyfinItem.self, from: Data(json.utf8))
+        XCTAssertEqual(item.trickplay?["FB52db"]?["320"]?.thumbnailCount, 66)
+    }
+
     func testTrickplayTiles() throws {
         let sheets = [URL(string: "http://jf/0.jpg")!, URL(string: "http://jf/1.jpg")!]
         let trickplay = Trickplay(width: 320, height: 180, columns: 10, rows: 10, count: 150, interval: 10, sheets: sheets)

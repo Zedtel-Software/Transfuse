@@ -204,6 +204,7 @@ final class AudioPlayer {
     func stop() {
         reportStopped()
         loading?.cancel()
+        titles?.cancel()
         player.replaceCurrentItem(with: nil)
         playQueue.clear()
         position = 0
@@ -213,6 +214,21 @@ final class AudioPlayer {
     }
 
     // MARK: Loading
+
+    @ObservationIgnored private var titles: Task<Void, Never>?
+
+    /// The player doesn't pass on most stations' song titles, so ask the stream every so often.
+    private func watchTitles(_ url: URL) {
+        titles = Task { [weak self] in
+            while !Task.isCancelled {
+                if let title = await ICY.currentTitle(of: url), !Task.isCancelled, let self, title != self.streamTitle {
+                    self.streamTitle = title
+                    self.updateNowPlaying()
+                }
+                try? await Task.sleep(for: .seconds(15))
+            }
+        }
+    }
 
     private func load(_ i: Int) {
         playQueue.move(to: i)
@@ -251,6 +267,12 @@ final class AudioPlayer {
                 output.setDelegate(metadata, queue: .main)
                 playerItem.add(output)
                 player.replaceCurrentItem(with: playerItem)
+                titles?.cancel()
+                if case .radio = item.source {
+                    watchTitles(url)
+                } else {
+                    Task { await AudioEQ.attach(to: playerItem) }
+                }
                 if item.startAt > 0 {
                     position = item.startAt
                     _ = await player.seek(to: CMTime(seconds: item.startAt, preferredTimescale: 600))

@@ -490,7 +490,7 @@ struct PlayerView: View {
                         GlassCircleButton(systemImage: "pip.enter", size: 44, label: "Picture in Picture") { pip.toggle() }
                     }
                     GlassCircleButton(systemImage: "airplayvideo", size: 44, label: "AirPlay") { sheet = .airplay }
-                    if video.isLive {
+                    if video.isLive && UIDevice.current.userInterfaceIdiom != .phone {
                         GlassCircleButton(systemImage: "rectangle.split.2x2", size: 44, label: "Multiview") {
                             dismiss()
                             model.showsMultiview = true

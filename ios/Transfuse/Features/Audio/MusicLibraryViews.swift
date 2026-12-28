@@ -89,7 +89,7 @@ struct EqualizerView: View {
                 presetGroup("Music Styles", Presets.eqStylePresets)
                 presetGroup("Voice & Spoken", Presets.eqVoicePresets)
 
-                Text("Drag a band to boost or cut. Voice presets lift 1–4 kHz for clearer dialogue.")
+                Text("Drag a band to boost or cut. It applies to music and podcasts, not radio or video.")
                     .font(.zCaption).foregroundStyle(Palette.textTertiary)
                     .frame(maxWidth: .infinity)
             }

@@ -231,12 +231,18 @@ struct MiniPlayerBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            RemoteArtwork(url: model.nowPlaying.artwork, cornerRadius: 6, hue: 165).frame(width: 30, height: 30)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(model.nowPlaying.title).font(.zed(13, .semibold)).lineLimit(1)
-                Text(model.nowPlaying.artist).font(.zed(11)).lineLimit(1).foregroundStyle(.secondary)
+            // Only the picture and names open the player.
+            HStack(spacing: 10) {
+                RemoteArtwork(url: model.nowPlaying.artwork, cornerRadius: 6, hue: 165).frame(width: 30, height: 30)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(model.nowPlaying.title).font(.zed(13, .semibold)).lineLimit(1)
+                    Text(model.nowPlaying.artist).font(.zed(11)).lineLimit(1).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 4)
             }
-            Spacer(minLength: 4)
+            .contentShape(Rectangle())
+            .onTapGesture { model.openNowPlaying() }
+            .accessibilityAddTraits(.isButton)
             Button { model.isAudioPlaying.toggle() } label: {
                 Image(systemName: model.isAudioPlaying ? "pause.fill" : "play.fill")
             }
@@ -245,8 +251,6 @@ struct MiniPlayerBar: View {
                 .accessibilityLabel("Next track")
         }
         .padding(.horizontal, 12)
-        .contentShape(Rectangle())
-        .onTapGesture { model.openNowPlaying() }
     }
 }
 
