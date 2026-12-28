@@ -437,9 +437,22 @@ private struct IntegrationRow: View {
         ["IPTV (M3U + XMLTV)", "PinePods", "Diffuse", "Jellyfin", "Calibre", "VPN Exits", "Trakt", "TheTVDB", "OpenSubtitles", "API Keys"].contains(row.name)
     }
 
+    /// Each service's own icon; a letter where there's none.
+    @ViewBuilder private var icon: some View {
+        let logos = ["Jellyfin": "ServiceJellyfin", "PinePods": "ServicePinepods", "Calibre": "ServiceCalibre",
+                     "Trakt": "ServiceTrakt", "TheTVDB": "ServiceTvdb"]
+        if row.name == "Diffuse" {
+            DiffuseMark().frame(width: 40, height: 40)
+        } else if let logo = logos[row.name] {
+            Image(logo).resizable().scaledToFit().frame(width: 40, height: 40)
+        } else {
+            LetterTile(letter: row.letter, hue: row.hue)
+        }
+    }
+
     var body: some View {
         HStack(spacing: 15) {
-            LetterTile(letter: row.letter, hue: row.hue)
+            icon
             VStack(alignment: .leading, spacing: 2) {
                 Text(row.name).font(.zed(15.5, .semibold)).lineLimit(1).minimumScaleFactor(0.85).foregroundStyle(Palette.textPrimary)
                 Text(row.detail).font(.zed(12.5)).lineLimit(1).foregroundStyle(Palette.textSecondary)
