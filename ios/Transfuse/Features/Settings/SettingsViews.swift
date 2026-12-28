@@ -79,7 +79,7 @@ struct SettingsView: View {
                         Spacer()
                         VStack(spacing: 6) {
                             TransfuseWordmark(markSize: 28)
-                            Text("Version 0.1 · the future is somebody else's problem™").font(.zed(11)).foregroundStyle(Palette.textTertiary)
+                            Text("Version 0.1 (\(Bundle.main.object(forInfoDictionaryKey: "BuildStamp") as? String ?? "unstamped")) · the future is somebody else's problem™").font(.zed(11)).foregroundStyle(Palette.textTertiary)
                         }
                         Spacer()
                     }

@@ -27,11 +27,23 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ca.zedtel.transfuse
+        # The build stamp below writes into the app's Info.plist.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         GENERATE_INFOPLIST_FILE: YES
         ENABLE_PREVIEWS: YES
+    postBuildScripts:
+      # Which commit this build came from, shown in Settings.
+      - name: Stamp the build
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
+        script: |
+          stamp="$(git -C "$SRCROOT" rev-parse --short HEAD 2>/dev/null || echo unknown), $(date -u '+%b %d %H:%M') UTC"
+          plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+          /usr/libexec/PlistBuddy -c "Add :BuildStamp string $stamp" "$plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Set :BuildStamp $stamp" "$plist"
     entitlements:
       path: Transfuse/Transfuse.entitlements
       properties:
