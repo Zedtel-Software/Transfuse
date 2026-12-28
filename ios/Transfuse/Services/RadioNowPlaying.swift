@@ -55,6 +55,34 @@ enum RadioLyrics {
         return artist.isEmpty || title.isEmpty ? nil : (artist, title)
     }
 
+    /// Timed lyrics for a library song whose Jellyfin has none. The length picks the recording,
+    /// so the timing fits.
+    static func synced(artist: String, title: String, duration: TimeInterval) async -> JellyfinLyrics? {
+        struct Match: Decodable { var syncedLyrics: String?; var duration: Double? }
+        guard duration > 0, var parts = URLComponents(string: "https://lrclib.net/api/search") else { return nil }
+        parts.queryItems = [URLQueryItem(name: "artist_name", value: artist), URLQueryItem(name: "track_name", value: title)]
+        guard let url = parts.url else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("Transfuse/0.1 (https://github.com/Zedtel-Software/Transfuse)", forHTTPHeaderField: "User-Agent")
+        guard let (data, _) = try? await URLSession.shared.data(for: request),
+              let matches = try? JSONDecoder().decode([Match].self, from: data) else { return nil }
+        let timed = matches.filter { !($0.syncedLyrics ?? "").isEmpty && abs(($0.duration ?? 0) - duration) <= 3 }
+        guard let best = timed.min(by: { abs(($0.duration ?? 0) - duration) < abs(($1.duration ?? 0) - duration) }) else { return nil }
+        let lines = parse(best.syncedLyrics ?? "")
+        return lines.isEmpty ? nil : JellyfinLyrics(lyrics: lines)
+    }
+
+    /// LRC lines: "[01:02.50] words".
+    static func parse(_ lrc: String) -> [JellyfinLyrics.Line] {
+        lrc.components(separatedBy: "\n").compactMap { line in
+            guard line.hasPrefix("["), let end = line.firstIndex(of: "]") else { return nil }
+            let stamp = line[line.index(after: line.startIndex)..<end].split(separator: ":")
+            guard stamp.count == 2, let minutes = Double(stamp[0]), let seconds = Double(stamp[1]) else { return nil }
+            return JellyfinLyrics.Line(text: line[line.index(after: end)...].trimmingCharacters(in: .whitespaces),
+                                       start: Int64((minutes * 60 + seconds) * 10_000_000))
+        }
+    }
+
     static func lines(for song: String) async -> [String] {
         struct Match: Decodable { var plainLyrics: String? }
         guard let query = query(for: song), var parts = URLComponents(string: "https://lrclib.net/api/search") else { return [] }

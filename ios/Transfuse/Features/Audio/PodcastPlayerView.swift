@@ -62,7 +62,7 @@ struct LyricsView: View {
                         Image(systemName: "quote.bubble").font(.system(size: 34)).foregroundStyle(.white.opacity(0.5))
                         Text("No lyrics for this song").font(.zed(19, .bold))
                         Text(model.audio.isLive ? (song.map { "LRCLIB has none for “\($0)”." } ?? "This station isn't saying what's playing.")
-                             : "Jellyfin shows lyrics from .lrc or .txt files beside the song, or from a lyrics plugin.")
+                             : "Neither Jellyfin nor LRCLIB has lyrics for this one.")
                             .font(.zed(13.5)).multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.55))
                     }
                     .padding(.horizontal, 40)
@@ -145,7 +145,13 @@ struct LyricsView: View {
             guard let jellyfinID else { return }
             lyrics = nil
             loading = true
-            lyrics = (try? await model.jellyfin.lyrics(forTrackID: jellyfinID)) ?? nil
+            var result = (try? await model.jellyfin.lyrics(forTrackID: jellyfinID)) ?? nil
+            if result == nil {
+                result = await RadioLyrics.synced(artist: model.nowPlaying.artist, title: model.nowPlaying.title,
+                                                  duration: model.nowPlaying.duration)
+            }
+            guard !Task.isCancelled else { return }
+            lyrics = result
             loading = false
         }
     }
