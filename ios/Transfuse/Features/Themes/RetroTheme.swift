@@ -314,7 +314,11 @@ struct RetroGuideView: View {
                 HStack(spacing: 9) {
                     VStack(spacing: 0) {
                         Text(row.number).font(RetroPalette.font(17)).foregroundStyle(Color(hex: 0x1A1830))
-                        Text(row.initials).font(RetroPalette.font(10)).foregroundStyle(RetroPalette.paleSub)
+                        HStack(spacing: 3) {
+                            ChannelKindIcon(channel: row).font(.system(size: 9))
+                            Text(row.initials).font(RetroPalette.font(10))
+                        }
+                        .foregroundStyle(RetroPalette.paleSub)
                     }
                     Spacer(minLength: 0)
                     Text("›").font(RetroPalette.font(16)).foregroundStyle(Color(hex: 0x7A75A0))

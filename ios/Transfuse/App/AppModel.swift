@@ -578,24 +578,42 @@ final class AppModel {
     }
 
     /// Schedules the programme on now with the server, or cancels it.
-    /// Plays what's on from the beginning. A live stream can't go back past when you tuned in, so
-    /// this looks for the same film or episode in your Jellyfin library; false when it isn't there.
-    func startOver(_ video: PlayableVideo) async -> Bool {
-        guard jellyfin.isConnected, let now = liveChannels.first(where: { $0.key == video.channelKey })?.now else { return false }
+    /// The same film or episode in your Jellyfin library.
+    private func libraryItem(_ programme: Programme) async -> JellyfinItem? {
+        guard jellyfin.isConnected else { return nil }
         func same(_ a: String?, _ b: String) -> Bool { a?.compare(b, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
-        if let episode = now.subtitle, !episode.isEmpty {
+        if let episode = programme.subtitle, !episode.isEmpty {
             let found = (try? await jellyfin.search(episode, type: "Episode")) ?? []
-            if let match = found.first(where: { same($0.name, episode) && same($0.seriesName, now.title) }) {
-                playJellyfin(match, fromStart: true)
-                return true
-            }
+            if let match = found.first(where: { same($0.name, episode) && same($0.seriesName, programme.title) }) { return match }
         }
-        let films = (try? await jellyfin.search(now.title, type: "Movie")) ?? []
-        if let film = films.first(where: { same($0.name, now.title) }) {
-            playJellyfin(film, fromStart: true)
-            return true
-        }
-        return false
+        let films = (try? await jellyfin.search(programme.title, type: "Movie")) ?? []
+        return films.first { same($0.name, programme.title) }
+    }
+
+    /// Plays what's on from the beginning. A live stream can't go back past what was kept, so
+    /// this looks for it in your library; false when it isn't there.
+    func startOver(_ video: PlayableVideo) async -> Bool {
+        guard let now = liveChannels.first(where: { $0.key == video.channelKey })?.now,
+              let item = await libraryItem(now) else { return false }
+        playJellyfin(item, fromStart: true)
+        return true
+    }
+
+    /// Your own channel, played from the file at the point the schedule has reached.
+    private func fromSchedule(_ channel: Channel) async -> PlayableVideo? {
+        let time = Date()
+        guard channel.fromLibrary,
+              let programme = channel.programmes.first(where: { ($0.start ?? .distantFuture) <= time && time < ($0.stop ?? .distantPast) }),
+              let start = programme.start, let item = await libraryItem(programme) else { return nil }
+        let offset = Date().timeIntervalSince(start)
+        // Past the end of the file: the channel is in a break between programmes.
+        guard offset < item.runtime - 30, var video = try? await jellyfin.playable(id: item.id, at: offset) else { return nil }
+        video.channelKey = channel.key
+        video.followsChannel = true
+        video.jellyfin = nil // watching a channel doesn't mark things watched
+        video.upNext = nil
+        video.upNextID = nil
+        return video
     }
 
     func toggleRecording(_ video: PlayableVideo) {
@@ -681,6 +699,17 @@ final class AppModel {
     }
 
     func watchLive(_ channel: Channel) {
+        guard channel.fromLibrary, jellyfin.isConnected else { return watchStream(channel) }
+        guard tuningChannel == nil else { return }
+        tuningChannel = channel.name
+        Task {
+            let video = await fromSchedule(channel)
+            tuningChannel = nil
+            if let video { playingVideo = video } else { watchStream(channel) }
+        }
+    }
+
+    private func watchStream(_ channel: Channel) {
         if let url = channel.streamURL {
             let now = channel.now
             playingVideo = PlayableVideo(

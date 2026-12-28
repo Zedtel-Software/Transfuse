@@ -297,6 +297,8 @@ struct PlayerView: View {
         if model.sleep.mode == .endOfEpisode {
             isPlaying = false
             model.sleep.expire()
+        } else if video.followsChannel, let channel = model.liveChannels.first(where: { $0.key == video.channelKey }) {
+            model.watchLive(channel)
         } else if video.upNextID != nil {
             playNext()
         } else {

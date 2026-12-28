@@ -28,6 +28,7 @@ extension IPTVSource {
             }
             channel.logo = entry.logo
             channel.streamURL = entry.stream
+            channel.fromLibrary = entry.stream.absoluteString.contains("/iptv/channel/")
             return channel
         }
         lineupTimes = stride(from: 0.0, to: ServerConnection.guideWindow, by: 1800)

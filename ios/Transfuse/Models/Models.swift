@@ -65,6 +65,8 @@ struct Programme: Identifiable, Hashable {
 struct Channel: Identifiable, Hashable {
     let id = UUID()
     var number: String
+    /// Made from your own library (ErsatzTV or built in Diffuse).
+    var fromLibrary = false
     var name: String
     var category: String
     var programmes: [Programme]
@@ -170,6 +172,8 @@ struct PlayableVideo: Identifiable, Hashable {
     var liveSession: ServerLiveSession? = nil
     /// `Channel.key` of the live channel playing, for channel up and down.
     var channelKey: String? = nil
+    /// One of your channels played from the library file: when it ends, the channel carries on.
+    var followsChannel = false
     /// From Jellyfin: the player reports start, progress and stop so Continue Watching stays current.
     var jellyfin: JellyfinStream? = nil
     /// What it is (movie or episode ids), for Trakt scrobbling and OpenSubtitles.

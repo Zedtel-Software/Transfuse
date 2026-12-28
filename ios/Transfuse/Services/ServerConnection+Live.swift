@@ -43,6 +43,17 @@ extension ServerConnection {
         try await api.saveProfiles(profiles)
     }
 
+    /// nil from a Diffuse too old to have it.
+    func timeWarp() async -> TransfuseAPI.TimeWarp? {
+        guard let api else { return nil }
+        return try? await api.timeWarp()
+    }
+
+    func setTimeWarp(_ minutes: Int, channelID: String) async throws -> TransfuseAPI.TimeWarp {
+        guard let api else { throw ServerError(status: 0, message: "Connect Diffuse first.") }
+        return try await api.setTimeWarp(channelID: channelID, minutes: minutes)
+    }
+
     func radioStations() async -> [ServerStation] {
         guard let api else { return [] }
         return (try? await api.radioStations()) ?? []
@@ -104,9 +115,11 @@ extension ServerConnection {
         let current = sorted.first { $0.isOn(at: now) }
         let progress = current.map { now.timeIntervalSince($0.start) / max($0.stop.timeIntervalSince($0.start), 1) } ?? 0
         let remaining = current.map { DVRFormat.duration($0.stop.timeIntervalSince(now)) } ?? ""
-        return Channel(number: c.number ?? "", name: c.name, category: current?.category ?? c.group ?? "Live TV",
+        var channel = Channel(number: c.number ?? "", name: c.name, category: current?.category ?? c.group ?? "Live TV",
                        programmes: blocks, progress: progress, remaining: remaining,
                        serverID: c.id, logo: c.logo.flatMap { URL(string: $0) })
+        channel.fromLibrary = c.library == true || c.source == "station" || (c.streamUrl ?? "").contains("/iptv/channel/")
+        return channel
     }
 
     // MARK: Watching
@@ -114,7 +127,15 @@ extension ServerConnection {
     /// Joins the channel's live session and returns something the player can play.
     func watchLive(_ channel: Channel) async throws -> PlayableVideo {
         guard let api, let id = channel.serverID else { throw ServerError(status: 0, message: "Not connected.") }
-        let session = try await api.watchLive(channelID: id)
+        let rewind = UserDefaults.standard.bool(forKey: "timeWarp")
+            ? UserDefaults.standard.object(forKey: "timeWarpMinutes") as? Int ?? 60 : 0
+        let session: ServerLiveSession
+        do {
+            session = try await api.watchLive(channelID: id, direct: true, rewind: rewind)
+        } catch let error as ServerError where error.status == 400 {
+            // An older Diffuse doesn't know the question.
+            session = try await api.watchLive(channelID: id)
+        }
         let programme = channel.now
         return PlayableVideo(
             title: programme?.serverID != nil ? programme!.title : channel.name,

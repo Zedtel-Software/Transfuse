@@ -126,6 +126,9 @@ struct ServerRecording: Decodable, Identifiable, Hashable, Sendable {
 
 struct ServerChannel: Decodable, Identifiable, Hashable, Sendable {
     var id: String
+    var source: String? = nil
+    var streamUrl: String? = nil
+    var library: Bool? = nil
     var number: String?
     var name: String
     var group: String?
@@ -560,10 +563,29 @@ struct TransfuseAPI: Sendable {
     }
 
     /// Joins or starts the channel's live session. Answers once video is ready (can take seconds).
-    func watchLive(channelID: String) async throws -> ServerLiveSession {
-        var tune = self.request("POST", "/live", body: try JSONEncoder.transfuse.encode(["channelId": channelID]))
+    /// `direct` asks for the channel's own stream, relayed: much quicker to start.
+    func watchLive(channelID: String, direct: Bool = false, rewind: Int = 0) async throws -> ServerLiveSession {
+        struct Tune: Encodable { var channelId: String; var direct: Bool?; var rewind: Int? }
+        var tune = self.request("POST", "/live", body: try JSONEncoder.transfuse.encode(Tune(channelId: channelID, direct: direct ? true : nil,
+                                                                              rewind: rewind > 0 ? rewind : nil)))
         tune.timeoutInterval = 40
         return try JSONDecoder.transfuse.decode(ServerLiveSession.self, from: await send(tune))
+    }
+
+    struct TimeWarp: Decodable, Sendable {
+        var tuners: Int
+        var used: Int
+        /// Minutes kept, by channel id.
+        var channels: [String: Int]
+    }
+
+    func timeWarp() async throws -> TimeWarp {
+        try JSONDecoder().decode(TimeWarp.self, from: await send(request("GET", "/timewarp")))
+    }
+
+    func setTimeWarp(channelID: String, minutes: Int) async throws -> TimeWarp {
+        let body = try JSONEncoder().encode(["minutes": minutes])
+        return try JSONDecoder().decode(TimeWarp.self, from: await send(request("PUT", "/timewarp/\(channelID)", body: body)))
     }
 
     /// Keepalive; throws a 410 `ServerError` (with the reason) once the session has ended.

@@ -11,6 +11,9 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
+    @AppStorage("timeWarp") private var timeWarp = false
+    @AppStorage("timeWarpMinutes") private var timeWarpMinutes = 60
+
     var body: some View {
         NavigationStack {
             List {
@@ -43,6 +46,15 @@ struct SettingsView: View {
                         Text("Intro · Ads · Outro").tag(2)
                     } label: {
                         Label("Smart Skip", systemImage: "forward.fill")
+                    }
+                    Toggle(isOn: $timeWarp) {
+                        Label("Time Warp on live TV", systemImage: "gobackward")
+                        Text("Library channels always rewind. On streams it's best effort: only from when you tune in, and not every stream allows it.")
+                    }
+                    if timeWarp {
+                        Picker("Keep up to", selection: $timeWarpMinutes) {
+                            ForEach([30, 60, 120, 240], id: \.self) { Text("\($0) minutes").tag($0) }
+                        }
                     }
                     Toggle(isOn: Bindable(model).alertsNewEpisodes) {
                         Label("New episode alerts", systemImage: "bell")

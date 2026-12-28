@@ -11,6 +11,7 @@ struct ProgramInfoView: View {
     @State private var failure: String?
 
     private var title: String { channel.now?.title ?? channel.name }
+    @State private var warp: TransfuseAPI.TimeWarp?
     private var server: ServerConnection { model.server }
     /// The guide programme on now, when the guide has one.
     private var recordable: Channel { model.diffuseTwin(channel) ?? channel }
@@ -105,6 +106,25 @@ struct ProgramInfoView: View {
                 }
                 .padding(.top, 14)
             }
+            if let warp, let id = recordable.serverID, !recordable.fromLibrary {
+                Picker(selection: Binding(get: { warp.channels[id] ?? 0 }, set: { keepTimeWarp($0, id) })) {
+                    Text("Off").tag(0)
+                    ForEach([10, 30, 60, 120], id: \.self) { Text("\($0) minutes").tag($0) }
+                } label: {
+                    Text("Always-on Time Warp")
+                }
+                .pickerStyle(.menu)
+                .padding(.top, 14)
+                Text("Diffuse keeps recording this channel so you can rewind to before you tuned in. \(warp.used) of \(warp.tuners) Time Warp tuners in use.")
+                    .font(.zCaption).foregroundStyle(Palette.textTertiary)
+            }
+        }
+        .task { warp = await server.timeWarp() }
+    }
+
+    private func keepTimeWarp(_ minutes: Int, _ id: String) {
+        Task {
+            do { warp = try await server.setTimeWarp(minutes, channelID: id) } catch { failure = error.localizedDescription }
         }
     }
 

@@ -149,7 +149,10 @@ struct ChannelRow: View {
         HStack(spacing: 13) {
             ChannelTile(channel: channel, size: 50)
             VStack(alignment: .leading, spacing: 2) {
-                Text(channel.name).font(.zed(14, .semibold)).foregroundStyle(Palette.textPrimary)
+                HStack(spacing: 5) {
+                    Text(channel.name).font(.zed(14, .semibold)).foregroundStyle(Palette.textPrimary)
+                    ChannelKindIcon(channel: channel).font(.system(size: 11)).foregroundStyle(Palette.textTertiary)
+                }
                 Text(channel.now?.title ?? "").font(.zed(13)).lineLimit(1).foregroundStyle(Palette.textPrimary.opacity(0.85))
                 ProgressTrack(value: channel.progress, height: 3).frame(maxWidth: 200).padding(.top, 5)
             }
@@ -161,6 +164,16 @@ struct ChannelRow: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityHint("Watch live")
+    }
+}
+
+/// Which kind of channel this is: one from your library, or somebody's stream.
+struct ChannelKindIcon: View {
+    var channel: Channel
+
+    var body: some View {
+        Image(systemName: channel.fromLibrary ? "internaldrive.fill" : "antenna.radiowaves.left.and.right")
+            .accessibilityLabel(channel.fromLibrary ? "From your library" : "Stream")
     }
 }
 
