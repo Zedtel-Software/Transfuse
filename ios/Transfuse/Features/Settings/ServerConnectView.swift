@@ -5,6 +5,7 @@ struct ServerConnectView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(AppModel.self) private var model
     @State private var address = ""
+    @State private var username = ""
     @State private var password = ""
     @State private var reveal = false
     @State private var working = false
@@ -174,6 +175,14 @@ struct ServerConnectView: View {
                     .textContentType(.URL)
                     .submitLabel(.next)
             }
+            Eyebrow(text: "Your Diffuse Account", size: 10.5).padding(.top, 14).padding(.bottom, 8)
+            field {
+                TextField("Name (empty for the server's password)", text: $username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textContentType(.username)
+                    .submitLabel(.next)
+            }
             Eyebrow(text: "Password", size: 10.5).padding(.top, 14).padding(.bottom, 8)
             field {
                 HStack {
@@ -224,7 +233,7 @@ struct ServerConnectView: View {
         Task {
             defer { working = false }
             do {
-                try await server.connect(to: address, password: password)
+                try await server.connect(to: address, username: username.trimmingCharacters(in: .whitespaces), password: password)
                 password = ""
             } catch {
                 self.error = error.localizedDescription

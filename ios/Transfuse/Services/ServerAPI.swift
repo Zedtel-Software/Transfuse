@@ -470,10 +470,11 @@ struct TransfuseAPI: Sendable {
     }
 
     /// Returns the session token.
-    func login(password: String, client: String) async throws -> String {
-        struct Login: Encodable { var password: String; var client: String }
+    /// Without a username it's the server's own password.
+    func login(username: String = "", password: String, client: String) async throws -> String {
+        struct Login: Encodable { var username: String; var password: String; var client: String }
         struct Token: Decodable { var token: String }
-        let token: Token = try await call("POST", "/login", body: Login(password: password, client: client))
+        let token: Token = try await call("POST", "/login", body: Login(username: username, password: password, client: client))
         return token.token
     }
 

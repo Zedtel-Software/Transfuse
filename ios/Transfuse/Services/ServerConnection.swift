@@ -128,7 +128,7 @@ final class ServerConnection {
 
     /// Connects to `address` ("nas.local", "192.168.1.20:8000", "https://dvr.example.com"),
     /// signing in with `password` when the server asks for one.
-    func connect(to address: String, password: String) async throws {
+    func connect(to address: String, username: String = "", password: String) async throws {
         guard let url = TransfuseAPI.normalise(address) else {
             throw ServerError(status: 0, message: "Enter the server's address, like nas.local or 192.168.1.20.")
         }
@@ -142,7 +142,7 @@ final class ServerConnection {
                     state = .needsPassword
                     throw ServerError(status: 401, message: "\(status.name) needs its password.")
                 }
-                api.token = try await api.login(password: password, client: UIDevice.current.name)
+                api.token = try await api.login(username: username, password: password, client: UIDevice.current.name)
             }
             baseURL = url
             token = api.token
