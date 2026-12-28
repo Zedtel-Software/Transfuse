@@ -96,12 +96,14 @@ struct RetroLegend: View {
     var onInfo: () -> Void = {}
     var onFav: () -> Void = {}
     var onPVR: () -> Void = {}
+    var favorite = false
+    var recording = false
 
     var body: some View {
         HStack(spacing: 16) {
-            button("RECORD", Color(hex: 0xD81F1F), Color(hex: 0xFF8080), onRecord)
+            button(recording ? "STOP REC" : "RECORD", Color(hex: 0xD81F1F), Color(hex: 0xFF8080), onRecord)
             button("INFO", Color(hex: 0x2AA84A), Color(hex: 0x7EE89A), onInfo)
-            button("FAV", Color(hex: 0xFFCC00), Color(hex: 0xFFF0A0), onFav)
+            button(favorite ? "★ FAV" : "FAV", Color(hex: 0xFFCC00), Color(hex: 0xFFF0A0), onFav)
             button("PVR", Color(hex: 0x3B8FE0), Color(hex: 0x9CC8FF), onPVR)
             Spacer(minLength: 8)
             Text(hint).foregroundStyle(palette.dimText).lineLimit(1).minimumScaleFactor(0.7)
@@ -135,6 +137,7 @@ struct RetroGuideView: View {
     @State private var selected = 0
     @State private var favoritesOnly = false
     @State private var info: Channel?
+    @State private var showsRecordings = false
 
     private var palette: RetroPalette { .current }
     private var rows: [Channel] {
@@ -171,15 +174,18 @@ struct RetroGuideView: View {
                     }
                     listing(compact: compact)
                 }
-                RetroLegend(palette: palette, hint: compact || sideways ? "Tap row · tap show to watch" : "PAGE ▲▼  ·  DAY ◀▶  ·  ◀ REW to start",
+                RetroLegend(palette: palette, hint: compact || sideways ? "Tap row · tap show to watch" : "Tap a row to choose · tap a show to watch",
                             onRecord: { record() },
                             onInfo: { info = current },
-                            onFav: { favoritesOnly.toggle() })
+                            onFav: { if let current { model.toggleFavorite(current) } },
+                            onPVR: { showsRecordings = true },
+                            favorite: current.map { model.isFavorite($0) } ?? false)
             }
             .background(LinearGradient(colors: [palette.backgroundTop, palette.backgroundBottom], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         }
         .environment(\.colorScheme, .dark)
-        .navigationDestination(item: $info) { ProgramInfoView(channel: $0) }
+        .sheet(item: $info) { channel in NavigationStack { ProgramInfoView(channel: channel) } }
+        .sheet(isPresented: $showsRecordings) { NavigationStack { DVRView() } }
     }
 
     private func preview(_ channel: Channel) -> some View {
@@ -210,6 +216,10 @@ struct RetroGuideView: View {
                     .font(RetroPalette.font(11)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
             }
             Spacer(minLength: 0)
+            Button { favoritesOnly.toggle() } label: {
+                Text(favoritesOnly ? "★ Favourites" : "All channels").font(RetroPalette.font(11)).foregroundStyle(RetroPalette.gold)
+            }
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 14)
     }
@@ -390,6 +400,8 @@ struct RetroLivePlayer: View {
     var onClose: () -> Void
 
     @Environment(AppModel.self) private var model
+    @State private var info: Channel?
+    @State private var showsRecordings = false
 
     private var palette: RetroPalette { .current }
     private var surf: [Channel] { model.liveChannels }
@@ -403,6 +415,7 @@ struct RetroLivePlayer: View {
     var body: some View {
         GeometryReader { geo in
             let compact = geo.size.width < 600
+            let small = compact || geo.size.height < 500
             ZStack(alignment: .bottom) {
                 Group {
                     if let engine { PlayerLayerView(player: engine.player, pip: pip) } else { Color.black }
@@ -431,18 +444,54 @@ struct RetroLivePlayer: View {
                     }
                     .padding(20)
                     Spacer()
-                    channelSurf
-                    infoBanner(compact: compact)
-                    RetroLegend(palette: palette, hint: compact ? "◀ REW · CH ▲▼" : "◀ REW to start  ·  ▶❚❚ PLAY/PAUSE  ·  CH ▲▼",
+                    if small {
+                        slimBanner
+                    } else {
+                        channelSurf
+                        infoBanner(compact: false)
+                    }
+                    RetroLegend(palette: palette, hint: small ? "Swipe: channel" : "◀ REW to start  ·  ▶❚❚ PLAY/PAUSE  ·  CH ▲▼",
                                 onRecord: { model.toggleRecording(video) },
-                                onFav: { toggleFavorite() },
-                                onPVR: { position = 0 })
+                                onInfo: { info = channel },
+                                onFav: { if let channel { model.toggleFavorite(channel) } },
+                                onPVR: { showsRecordings = true },
+                                favorite: channel.map { model.isFavorite($0) } ?? false,
+                                recording: model.isRecording(video))
                 }
                 .opacity(shown ? 1 : 0)
                 .allowsHitTesting(shown)
             }
         }
         .environment(\.colorScheme, .dark)
+        .sheet(item: $info) { channel in NavigationStack { ProgramInfoView(channel: channel) } }
+        .sheet(isPresented: $showsRecordings) { NavigationStack { DVRView() } }
+        // The app's own alert can't appear over the player.
+        .alert("Live TV", isPresented: Binding(get: { model.liveError != nil }, set: { if !$0 { model.liveError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.liveError ?? "")
+        }
+    }
+
+    private var slimBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title).font(RetroPalette.font(19)).foregroundStyle(.white).lineLimit(1)
+                Spacer(minLength: 8)
+                if let next = channel?.next {
+                    Text("Next: \(next.title)").font(RetroPalette.font(11, bold: false)).foregroundStyle(palette.subText).lineLimit(1)
+                }
+            }
+            HStack(spacing: 10) {
+                Text(channel?.now?.time ?? "").font(RetroPalette.font(11, bold: false)).monospacedDigit()
+                ProgressView(value: elapsed).tint(RetroPalette.gold)
+                Button("Start over") { position = 0 }
+                    .font(RetroPalette.font(12)).foregroundStyle(RetroPalette.gold).buttonStyle(.plain)
+            }
+            .foregroundStyle(palette.subText)
+        }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 10)
     }
 
     private func retroButton(_ title: String, action: @escaping () -> Void) -> some View {
@@ -454,15 +503,6 @@ struct RetroLivePlayer: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-
-    private func toggleFavorite() {
-        guard let channel else { return }
-        if model.favorites.contains(where: { $0.key == channel.key }) {
-            model.favorites.removeAll { $0.key == channel.key }
-        } else {
-            model.favorites.append(FavoriteChannel(key: channel.key, number: channel.number, name: channel.name, category: channel.category))
-        }
     }
 
     /// How far through the programme it is, from the guide.

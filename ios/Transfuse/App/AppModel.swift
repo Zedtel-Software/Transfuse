@@ -537,10 +537,22 @@ final class AppModel {
 
     /// The guide channel and programme behind a live video.
     private func onAir(_ video: PlayableVideo) -> (Channel, Programme)? {
-        guard let id = video.liveSession?.channelId,
-              let channel = liveChannels.first(where: { $0.serverID == id }),
+        let playlist = liveChannels.first { $0.key == video.channelKey }
+        guard server.isConnected,
+              let channel = server.lineup.first(where: { $0.serverID == video.liveSession?.channelId && $0.serverID != nil })
+                  ?? server.lineup.first(where: { $0.number == playlist?.number && $0.name == playlist?.name }),
               let programme = channel.now, programme.serverID != nil else { return nil }
         return (channel, programme)
+    }
+
+    func isFavorite(_ channel: Channel) -> Bool { favorites.contains { $0.key == channel.key } }
+
+    func toggleFavorite(_ channel: Channel) {
+        if isFavorite(channel) {
+            favorites.removeAll { $0.key == channel.key }
+        } else {
+            favorites.append(FavoriteChannel(key: channel.key, number: channel.number, name: channel.name, category: channel.category))
+        }
     }
 
     func canRecord(_ video: PlayableVideo) -> Bool { onAir(video) != nil }
@@ -553,7 +565,7 @@ final class AppModel {
     /// Schedules the programme on now with the server, or cancels it.
     func toggleRecording(_ video: PlayableVideo) {
         guard case let (channel, programme)? = onAir(video), let id = programme.serverID else {
-            liveError = "The guide has nothing to record for this channel right now."
+            liveError = server.isConnected ? "Diffuse has no guide entry for this channel right now." : "Recording needs a Diffuse server."
             return
         }
         Task {
