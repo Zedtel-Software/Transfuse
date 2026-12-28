@@ -2,20 +2,11 @@ import XCTest
 @testable import TransfuseAPI
 
 final class SharedSourcesTests: XCTestCase {
-    func testMineFirstFallsBackToDiffuse() {
-        XCTAssertEqual(SourcePreference.mine.pick(own: "a", theirs: "b", ownUp: true, diffuseUp: true), "a")
-        XCTAssertEqual(SourcePreference.mine.pick(own: "a", theirs: "b", ownUp: false, diffuseUp: false), "b")
-        XCTAssertEqual(SourcePreference.mine.pick(own: nil, theirs: "b", ownUp: true, diffuseUp: true), "b")
-    }
-
-    func testDiffuseFirstFallsBackToMineWhenDiffuseIsDown() {
-        XCTAssertEqual(SourcePreference.diffuse.pick(own: "a", theirs: "b", ownUp: true, diffuseUp: true), "b")
-        XCTAssertEqual(SourcePreference.diffuse.pick(own: "a", theirs: "b", ownUp: true, diffuseUp: false), "a")
-        XCTAssertEqual(SourcePreference.diffuse.pick(own: nil, theirs: "b", ownUp: true, diffuseUp: false), "b")
-    }
-
-    func testOffIgnoresDiffuse() {
-        XCTAssertNil(SourcePreference.off.pick(own: nil, theirs: "b", ownUp: true, diffuseUp: true))
+    func testDiffuseMode() {
+        XCTAssertEqual(DiffuseMode.initial(saved: nil, hasOwnSources: false), .provider)
+        XCTAssertEqual(DiffuseMode.initial(saved: nil, hasOwnSources: true), .dvr)
+        XCTAssertEqual(DiffuseMode.initial(saved: "provider", hasOwnSources: true), .provider)
+        XCTAssertEqual(DiffuseMode.initial(saved: "off", hasOwnSources: false), .off)
     }
 
     func testProfiles() {

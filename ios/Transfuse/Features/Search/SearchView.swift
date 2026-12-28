@@ -14,7 +14,7 @@ struct SearchView: View {
 
     /// Alphabetical.
     enum Scope: String, CaseIterable, Identifiable {
-        case all = "All", books = "Books", video = "Films & TV", music = "Music", podcasts = "Podcasts"
+        case all = "All", books = "Books", video = "Films & TV", music = "Music", people = "People", podcasts = "Podcasts", quotes = "Quotes"
         var id: Self { self }
     }
 
@@ -60,9 +60,9 @@ struct SearchView: View {
             .navigationDestination(for: PodcastRoute.self) { PodcastDestination(route: $0) }
             .navigationDestination(for: JellyfinItem.self) { JellyfinItemDestination(item: $0) }
             .task(id: query) { await searchLibrary() }
-            .task(id: scope == .music ? query : "") { await searchMembers() }
-            .task(id: shows(.podcasts) ? query : "") { await searchQuotes() }
-            .task(id: shows(.video) ? query : "") { await searchLines() }
+            .task(id: scope == .music || scope == .people ? query : "") { await searchMembers() }
+            .task(id: shows(.podcasts, .quotes) ? query : "") { await searchQuotes() }
+            .task(id: shows(.video, .quotes) ? query : "") { await searchLines() }
             .tabChrome()
         }
     }
@@ -92,7 +92,7 @@ struct SearchView: View {
 
     private func searchQuotes() async {
         quotes = []
-        guard shows(.podcasts), query.count > 2, model.pinepods.isConfigured else { return }
+        guard shows(.podcasts, .quotes), query.count > 2, model.pinepods.isConfigured else { return }
         try? await Task.sleep(for: .milliseconds(500))
         guard !Task.isCancelled else { return }
         let result = (try? await model.pinepods.quotes(query)) ?? []
@@ -103,7 +103,7 @@ struct SearchView: View {
     /// Film and TV quotes, from a Diffuse server.
     private func searchLines() async {
         lines = []
-        guard shows(.video), query.count > 2, model.server.isConnected, model.jellyfin.isConnected else { return }
+        guard shows(.video, .quotes), query.count > 2, model.server.isConnected, model.jellyfin.isConnected else { return }
         try? await Task.sleep(for: .milliseconds(500))
         guard !Task.isCancelled else { return }
         let result = await model.server.quotes(query)
@@ -114,7 +114,7 @@ struct SearchView: View {
     /// Only under Music: it asks musicbrainz.org.
     private func searchMembers() async {
         members = []
-        guard scope == .music, query.count > 2 else { return }
+        guard scope == .music || scope == .people, query.count > 2 else { return }
         try? await Task.sleep(for: .seconds(1))
         guard !Task.isCancelled else { return }
         let result = (try? await MusicBrainz.members(matching: query)) ?? []
@@ -154,8 +154,9 @@ struct SearchView: View {
     private var hasResults: Bool {
         if !channelMatches.isEmpty || !bookMatches.isEmpty { return true }
         if !podcastMatches.isEmpty || !episodeMatches.isEmpty { return true }
-        if shows(.podcasts) && !quotes.isEmpty { return true }
-        if shows(.video) && !lines.isEmpty { return true }
+        if shows(.podcasts, .quotes) && !quotes.isEmpty { return true }
+        if shows(.video, .quotes) && !lines.isEmpty { return true }
+        if scope == .people { return !found.actors.isEmpty || !found.artists.isEmpty || !members.isEmpty }
         if scope == .all { return !found.isEmpty }
         if scope == .video { return [found.actors, found.episodes, found.films, found.shows].contains { !$0.isEmpty } }
         if scope == .music { return !members.isEmpty || [found.albums, found.artists, found.songs].contains { !$0.isEmpty } }
@@ -170,8 +171,12 @@ struct SearchView: View {
                 }.buttonStyle(.plain)
             } } header: { Eyebrow(text: "Books") }
         }
+        if shows(.video, .people) { library("People", found.actors) }
+        if scope == .people {
+            library("Artists", found.artists)
+            bandMembers
+        }
         if shows(.video) {
-            library("Actors", found.actors)
             library("Episodes", found.episodes)
             library("Films", found.films)
         }
@@ -180,7 +185,7 @@ struct SearchView: View {
                 Button { remember(query); model.watchLive(channel) } label: { ChannelRow(channel: channel) }.buttonStyle(.plain)
             } } header: { Eyebrow(text: "Live TV") }
         }
-        if shows(.video) && !lines.isEmpty {
+        if shows(.video, .quotes) && !lines.isEmpty {
             Section { ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                 Button { remember(query); model.playQuote(line) } label: {
                     resultRow(title: line.text, subtitle: [line.show, line.title].compactMap { $0 }.joined(separator: " · "), chip: line.start.clock)
@@ -191,23 +196,17 @@ struct SearchView: View {
         if shows(.music) {
             library("Albums", found.albums)
             library("Artists", found.artists)
-            if scope == .music && !members.isEmpty {
-                Section { ForEach(members, id: \.self) { member in
-                    Button { query = member.band } label: {
-                        resultRow(title: member.person, subtitle: "Member of \(member.band)", chip: "MEMBER")
-                    }.buttonStyle(.plain)
-                } } header: { Eyebrow(text: "Band Members · from MusicBrainz") }
-            }
+            if scope == .music { bandMembers }
             library("Songs", found.songs)
         }
         if !episodeMatches.isEmpty {
             Section { ForEach(episodeMatches) { episode in
                 Button { remember(query); model.playPodcast(episode) } label: {
-                    resultRow(title: episode.title, subtitle: "", chip: "EPISODE")
+                    resultRow(title: episode.title, subtitle: "", chip: "EPISODE", art: episode.artwork)
                 }.buttonStyle(.plain)
             } } header: { Eyebrow(text: "Podcast Episodes") }
         }
-        if shows(.podcasts) && !quotes.isEmpty {
+        if shows(.podcasts, .quotes) && !quotes.isEmpty {
             ForEach(Array(quotes.enumerated()), id: \.offset) { _, hit in
                 Section {
                     ForEach(Array(hit.moments.prefix(3).enumerated()), id: \.offset) { _, moment in
@@ -221,7 +220,7 @@ struct SearchView: View {
         if !podcastMatches.isEmpty {
             Section { ForEach(podcastMatches) { show in
                 NavigationLink(value: PodcastRoute.show(show)) {
-                    resultRow(title: show.title, subtitle: show.author, chip: "PODCAST")
+                    resultRow(title: show.title, subtitle: show.author, chip: "PODCAST", art: show.artwork)
                 }
             } } header: { Eyebrow(text: "Podcasts") }
         }
@@ -229,6 +228,16 @@ struct SearchView: View {
             ProgressView().frame(maxWidth: .infinity)
         } else if !hasResults {
             ContentUnavailableView.search(text: query)
+        }
+    }
+
+    @ViewBuilder private var bandMembers: some View {
+        if !members.isEmpty {
+            Section { ForEach(members, id: \.self) { member in
+                Button { query = member.band } label: {
+                    resultRow(title: member.person, subtitle: "Member of \(member.band)", chip: "MEMBER")
+                }.buttonStyle(.plain)
+            } } header: { Eyebrow(text: "Band Members · from MusicBrainz") }
         }
     }
 
@@ -256,13 +265,14 @@ struct SearchView: View {
 
     private func itemRow(_ item: JellyfinItem) -> some View {
         let chips: [String: String] = ["Movie": "FILM", "Series": "SHOW", "Episode": "EPISODE", "MusicAlbum": "ALBUM", "Audio": "SONG",
-                                       "Person": "ACTOR", "MusicArtist": "ARTIST"]
-        return resultRow(title: item.name, subtitle: item.seriesName ?? "", chip: chips[item.type] ?? "ITEM")
+                                       "Person": "PERSON", "MusicArtist": "ARTIST"]
+        return resultRow(title: item.name, subtitle: item.seriesName ?? "", chip: chips[item.type] ?? "ITEM",
+                         art: model.jellyfin.posterURL(item))
     }
 
-    private func resultRow(title: String, subtitle: String, chip: String) -> some View {
+    private func resultRow(title: String, subtitle: String, chip: String, art: URL? = nil) -> some View {
         HStack(spacing: 12) {
-            ArtPlaceholder(cornerRadius: 8).frame(width: 44, height: 44)
+            RemoteArtwork(url: art, cornerRadius: 8, hue: JellyfinConnection.hue(title)).frame(width: 44, height: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.zCardTitle).foregroundStyle(Palette.textPrimary)
                 Text(subtitle).font(.zCaption).foregroundStyle(Palette.textTertiary)

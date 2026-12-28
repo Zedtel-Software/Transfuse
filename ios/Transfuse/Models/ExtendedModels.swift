@@ -53,6 +53,12 @@ struct Mix: Identifiable, Hashable {
     var hue: Double
 }
 
+struct SavedPreset: Codable, Hashable, Identifiable {
+    var name: String
+    var bands: [Double]
+    var id: String { name }
+}
+
 struct EQPreset: Identifiable, Hashable {
     var name: String
     var bands: [Double]

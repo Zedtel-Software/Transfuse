@@ -15,8 +15,20 @@ struct TransfuseApp: App {
     }
 
     var body: some Scene {
+        scene.backgroundTask(.appRefresh(EpisodeAlerts.task)) { await checkForEpisodes() }
+    }
+
+    @MainActor private func checkForEpisodes() async {
+        EpisodeAlerts.schedule()
+        await model.podcasts.refresh()
+        await model.pinepods.sync(model.podcasts)
+        await model.announceNewEpisodes()
+    }
+
+    private var scene: some Scene {
         WindowGroup {
             content
+                .modifier(DiffuseSetup())
                 .environment(model)
                 .tint(Palette.accent)
                 .task(id: model.server.route) { await model.server.watch() }
@@ -24,8 +36,12 @@ struct TransfuseApp: App {
                     for await _ in NetworkPath.routeChanges() { await model.server.networkChanged() }
                 }
                 .task { await model.server.keepGuideFresh() }
-                .task { await model.iptv.keepFresh() }
-                .task { await model.pinepods.sync(model.podcasts) }
+                .task(id: model.fromDiffuse) { if !model.fromDiffuse { await model.iptv.keepFresh() } }
+                .task {
+                    await model.pinepods.sync(model.podcasts)
+                    await model.podcasts.refresh()
+                    await model.announceNewEpisodes()
+                }
                 .task(id: model.audio.currentPodcast?.id) {
                     guard let episode = model.audio.currentPodcast else { return }
                     let found = await model.pinepods.segments(for: episode)
@@ -35,7 +51,10 @@ struct TransfuseApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
                         Task { await model.jellyfin.refresh() }
-                        Task { await model.pinepods.sync(model.podcasts) }
+                        Task {
+                            await model.pinepods.sync(model.podcasts)
+                            await model.announceNewEpisodes()
+                        }
                     }
                 }
                 .task(id: model.jellyfin.baseURL) { await model.jellyfin.refresh() }

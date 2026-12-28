@@ -13,10 +13,11 @@ struct ProgramInfoView: View {
     private var title: String { channel.now?.title ?? channel.name }
     private var server: ServerConnection { model.server }
     /// The guide programme on now, when the guide has one.
-    private var programme: Programme? { channel.now?.serverID != nil ? channel.now : nil }
+    private var recordable: Channel { model.diffuseTwin(channel) ?? channel }
+    private var programme: Programme? { recordable.now?.serverID != nil ? recordable.now : nil }
     /// What's on, from either source (only a server's programme can be recorded).
     private var listing: Programme? { channel.now?.start != nil ? channel.now : nil }
-    private var seriesRule: ServerSeries? { programme.flatMap { server.series(for: $0, on: channel) } }
+    private var seriesRule: ServerSeries? { programme.flatMap { server.series(for: $0, on: recordable) } }
     private var episodeRecording: ServerRecording? { programme?.serverID.flatMap { server.recordingForProgramme($0) } }
     private var isRecording: Bool { seriesRule != nil }
 
@@ -71,7 +72,7 @@ struct ProgramInfoView: View {
             .padding(.top, 12)
             FlowLayout(spacing: 11) {
                 PrimaryButton(title: "Watch Live") { model.watchLive(channel) }
-                if channel.serverID != nil {
+                if recordable.serverID != nil {
                     Button(action: toggleSeries) {
                         HStack(spacing: 8) {
                             RecordingDot(active: isRecording)
@@ -96,7 +97,7 @@ struct ProgramInfoView: View {
                 }
             }
             .padding(.top, 20)
-            if let id = channel.serverID, !server.exits.isEmpty {
+            if let id = recordable.serverID, !server.exits.isEmpty {
                 ExitPicker(selection: server.channels.first { $0.id == id }?.exit, exits: server.exits) { exit in
                     Task {
                         do { try await server.setExit(exit, for: id) } catch { failure = error.localizedDescription }
@@ -112,7 +113,7 @@ struct ProgramInfoView: View {
     private func toggleSeries() {
         guard let programme else { return }
         perform {
-            if let rule = seriesRule { try await server.cancelSeries(rule.id) } else { try await server.recordSeries(programme, on: channel) }
+            if let rule = seriesRule { try await server.cancelSeries(rule.id) } else { try await server.recordSeries(programme, on: recordable) }
         }
     }
 
@@ -123,7 +124,7 @@ struct ProgramInfoView: View {
                 if recording.status == .recording { try await server.stop(recording.id) } else { try await server.cancel(recording.id) }
             } else {
                 do {
-                    try await server.record(programme, on: channel)
+                    try await server.record(programme, on: recordable)
                 } catch let error as ServerError where error.isConflict {
                     throw ServerError(status: 409, message: "\(DVRFormat.allTuners(server.tuners)) already recording then. Resolve it in DVR › Conflicts, or cancel another recording.")
                 }

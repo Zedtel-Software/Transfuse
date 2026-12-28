@@ -14,25 +14,21 @@ struct SharedSources: Codable, Sendable, Equatable {
     var radio: [WebRadioStation]?
 }
 
-/// Which wins when both this device and Diffuse have a source.
-enum SourcePreference: String, CaseIterable, Sendable {
-    case mine, diffuse, off
+/// What Diffuse is for on this device. Read once at launch, so a change needs a restart.
+enum DiffuseMode: String, CaseIterable, Sendable {
+    case provider, dvr, off
 
     var label: String {
         switch self {
-        case .mine: "My addresses first, then Diffuse"
-        case .diffuse: "Diffuse first, then my addresses"
-        case .off: "Only my addresses"
+        case .provider: "Everything"
+        case .dvr: "DVR only"
+        case .off: "Not used"
         }
     }
 
-    /// `own` is what was typed in here, `theirs` what Diffuse last handed out.
-    func pick<T>(own: T?, theirs: T?, ownUp: Bool, diffuseUp: Bool) -> T? {
-        switch self {
-        case .off: own
-        case .mine: own != nil && ownUp ? own : theirs ?? own
-        case .diffuse: diffuseUp && theirs != nil ? theirs : own ?? theirs
-        }
+    /// Unless you've said: everything when nothing else is set up here.
+    static func initial(saved: String?, hasOwnSources: Bool) -> DiffuseMode {
+        saved.flatMap(DiffuseMode.init) ?? (hasOwnSources ? .dvr : .provider)
     }
 }
 

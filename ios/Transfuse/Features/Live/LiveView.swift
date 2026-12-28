@@ -116,7 +116,7 @@ private struct LiveList: View {
 
     private func featuredCard(_ channel: Channel) -> some View {
         Group {
-            if channel.streamURL != nil {
+            if channel.streamURL != nil || channel.serverID != nil {
                 GuidePreview(channel: channel).allowsHitTesting(false).aspectRatio(16 / 9, contentMode: .fit)
             } else {
                 ArtPlaceholder(cornerRadius: 18).frame(height: 180)
@@ -342,8 +342,8 @@ private struct LiveGuideGrid: View {
     }
 }
 
-/// The highlighted channel, playing muted. Tap to watch. Playlist channels only: on a Diffuse
-/// server a preview would take a tuner.
+/// The highlighted channel, playing muted. Tap to watch. A Diffuse channel takes a tuner while
+/// it shows, and watching it then starts sooner.
 struct GuidePreview: View {
     var channel: Channel
     @Environment(AppModel.self) private var model
@@ -351,9 +351,10 @@ struct GuidePreview: View {
     @State private var visible = false
 
     /// nil stops the preview: off screen, or the full player is open.
-    private var url: URL? {
-        visible && model.playingVideo == nil && !model.showsMultiview ? channel.streamURL : nil
+    private var wanted: String? {
+        visible && model.playingVideo == nil && !model.showsMultiview && previewable ? channel.key : nil
     }
+    private var previewable: Bool { channel.streamURL != nil || (channel.serverID != nil && model.server.isConnected) }
 
     var body: some View {
         Button { model.watchLive(channel) } label: {
@@ -361,7 +362,7 @@ struct GuidePreview: View {
                 Color.black
                 if let player {
                     PlayerLayerView(player: player)
-                } else if channel.streamURL != nil {
+                } else if previewable {
                     ProgressView().tint(.white)
                 } else {
                     ChannelTile(channel: channel, size: 72)
@@ -374,19 +375,38 @@ struct GuidePreview: View {
         .accessibilityLabel("Preview of \(channel.name), watch live")
         .onAppear { visible = true }
         .onDisappear { visible = false }
-        .task(id: url) {
+        .task(id: wanted) {
             stop()
-            guard let url else { return }
+            guard wanted != nil else { return }
             // Don't start a stream for every row you pass over.
             try? await Task.sleep(for: .milliseconds(700))
             guard !Task.isCancelled else { return }
-            let next = AVPlayer(url: url)
-            next.isMuted = true
-            next.allowsExternalPlayback = false
-            next.preventsDisplaySleepDuringVideoPlayback = false
-            next.play()
-            player = next
+            if let url = channel.streamURL { return play(url) }
+            guard let video = try? await model.server.watchLive(channel), let session = video.liveSession else { return }
+            let server = model.server
+            // Stay a moment after moving on: tapping to watch then joins the stream already running.
+            defer {
+                Task {
+                    try? await Task.sleep(for: .seconds(10))
+                    await server.leave(session)
+                }
+            }
+            guard !Task.isCancelled, let url = video.url else { return }
+            play(url)
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                if !Task.isCancelled { try? await server.keepAlive(session) }
+            }
         }
+    }
+
+    private func play(_ url: URL) {
+        let next = AVPlayer(url: url)
+        next.isMuted = true
+        next.allowsExternalPlayback = false
+        next.preventsDisplaySleepDuringVideoPlayback = false
+        next.play()
+        player = next
     }
 
     private func stop() {

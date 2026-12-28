@@ -57,28 +57,25 @@ final class AppModel {
 
     /// Sleep Mode for audio: pauses when the timer runs out, or stops at the end of the current
     /// episode or song (whatever the speed). Restarted whenever the timer changes.
-    /// Saves what's connected on this device to Diffuse.
-    func saveSourcesToDiffuse() async throws {
-        var all = SharedSources()
-        all.jellyfin = jellyfin.shared
-        all.calibre = calibre.shared
-        all.pinepods = pinepods.shared
-        all.iptv = sharedIPTV
-        all.radio = radio.stations
-        try await server.saveSources(all)
+    /// What was chosen for the next launch.
+    var chosenMode = UserDefaults.standard.string(forKey: "diffuseMode") {
+        didSet { UserDefaults.standard.set(chosenMode, forKey: "diffuseMode") }
     }
+    /// What this launch is doing.
+    private(set) var diffuseMode = DiffuseMode.dvr
+    /// Everything comes from Diffuse: it's the chosen mode and Diffuse answered at launch.
+    private(set) var fromDiffuse = false
+    @ObservationIgnored private var resolvedSources = false
 
-    var sourcePreference = SourcePreference(rawValue: UserDefaults.standard.string(forKey: "sourcePreference") ?? "") ?? .mine {
-        didSet { UserDefaults.standard.set(sourcePreference.rawValue, forKey: "sourcePreference") }
-    }
-
-    /// Connects each kind of source to yours or Diffuse's, following `sourcePreference`. Both
-    /// are remembered on this device, so either can take over when the other is down.
+    /// Connects each kind of source once per launch: Diffuse's, or your own when it can't be
+    /// reached or is only the DVR. Never both.
     func resolveSources() async {
         await syncProfiles()
-        guard !resolvingSources, playingVideo == nil, server.baseURL != nil else { return }
-        resolvingSources = true
-        defer { resolvingSources = false }
+        // Still waiting for Diffuse's password: decide once it's in.
+        guard !resolvedSources, server.state != .needsPassword else { return }
+        // Nothing to decide until there's an address, or you've said there won't be one.
+        guard server.baseURL != nil || chosenMode == DiffuseMode.off.rawValue else { return }
+        resolvedSources = true
         let last = Self.stored("diffuseSources")
         var own = Self.stored("ownSources")
         // Whatever is connected and didn't come from Diffuse is yours.
@@ -88,34 +85,27 @@ final class AppModel {
         own.jellyfin = mine(jellyfin.shared, last.jellyfin, own.jellyfin)
         own.calibre = mine(calibre.shared, last.calibre, own.calibre)
         own.pinepods = mine(pinepods.shared, last.pinepods, own.pinepods)
-        own.iptv = mine(sharedIPTV, last.iptv, own.iptv)
         Self.store(own, "ownSources")
-        guard sourcePreference != .off else { return await apply(own) }
-
-        let fresh = try? await server.sources()
-        let theirs = fresh ?? last
-        if let fresh { Self.store(fresh, "diffuseSources") }
-        let preference = sourcePreference, diffuseUp = fresh != nil
-        func choose<T>(_ own: T?, _ theirs: T?, _ address: (T) -> String) async -> T? {
-            var up = true
-            if preference == .mine, theirs != nil, let own { up = await Self.answers(address(own)) }
-            return preference.pick(own: own, theirs: theirs, ownUp: up, diffuseUp: diffuseUp)
+        let hasOwn = own.jellyfin != nil || own.calibre != nil || own.pinepods != nil || iptv.isConfigured
+        diffuseMode = DiffuseMode.initial(saved: chosenMode, hasOwnSources: hasOwn)
+        server.dvrOnly = diffuseMode != .provider
+        guard diffuseMode == .provider, let theirs = try? await server.sources() else {
+            // Let go of what Diffuse was providing that you have no address of your own for.
+            if own.jellyfin == nil, last.jellyfin != nil, jellyfin.shared == last.jellyfin { await jellyfin.disconnect() }
+            if own.calibre == nil, last.calibre != nil, calibre.shared == last.calibre { calibre.disconnect() }
+            if own.pinepods == nil, last.pinepods != nil, pinepods.shared == last.pinepods { pinepods.disconnect(podcasts) }
+            return await apply(own)
         }
-        var chosen = SharedSources()
-        chosen.jellyfin = await choose(own.jellyfin, theirs.jellyfin) { $0.url }
-        chosen.calibre = await choose(own.calibre, theirs.calibre) { $0.url }
-        chosen.pinepods = await choose(own.pinepods, theirs.pinepods) { $0.url }
-        chosen.iptv = await choose(own.iptv, theirs.iptv) { $0.playlist }
+        fromDiffuse = true
+        Self.store(theirs, "diffuseSources")
+        var chosen = own
+        chosen.jellyfin = theirs.jellyfin ?? own.jellyfin
+        chosen.calibre = theirs.calibre ?? own.calibre
+        chosen.pinepods = theirs.pinepods ?? own.pinepods
         await apply(chosen)
         for station in theirs.radio ?? [] {
             radio.keep(name: station.name, genre: station.genre, url: station.streamURL, kind: station.kind)
         }
-    }
-
-    @ObservationIgnored private var resolvingSources = false
-
-    private var sharedIPTV: SharedSources.IPTV? {
-        iptv.isConfigured ? .init(playlist: iptv.playlistAddress, guide: iptv.guideAddress) : nil
     }
 
     private func apply(_ chosen: SharedSources) async {
@@ -126,15 +116,6 @@ final class AppModel {
         if let source = chosen.pinepods, pinepods.shared != source {
             await pinepods.connect(address: source.url, key: source.key, library: podcasts)
         }
-        if let source = chosen.iptv, sharedIPTV != source { await iptv.configure(playlist: source.playlist, guide: source.guide) }
-    }
-
-    /// Any reply at all counts: only a server that's gone or unreachable doesn't.
-    private nonisolated static func answers(_ address: String) async -> Bool {
-        guard let url = URL(string: address) else { return false }
-        var request = URLRequest(url: url, timeoutInterval: 5)
-        request.httpMethod = "HEAD"
-        return (try? await URLSession.shared.data(for: request)) != nil
     }
 
     // Sign-ins and keys, so the Keychain.
@@ -151,7 +132,7 @@ final class AppModel {
     func refreshSources() async {
         await resolveSources()
         await jellyfin.refresh()
-        await iptv.refresh()
+        if !fromDiffuse { await iptv.refresh() }
         await calibre.refresh()
         await pinepods.sync(podcasts)
         await server.refresh()
@@ -415,6 +396,40 @@ final class AppModel {
     }
     var showsPodcastPlayer = false
 
+    static let customPresetLimit = 10
+    var customPresets: [SavedPreset] = UserDefaults.standard.data(forKey: "eqCustom")
+        .flatMap { try? JSONDecoder().decode([SavedPreset].self, from: $0) } ?? [] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(customPresets), forKey: "eqCustom") }
+    }
+
+    /// Keeps the bands as they are now; the same name replaces that preset.
+    func savePreset(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        let saved = SavedPreset(name: name, bands: eqBands)
+        if let i = customPresets.firstIndex(where: { $0.name == name }) {
+            customPresets[i] = saved
+        } else if customPresets.count < Self.customPresetLimit {
+            customPresets.append(saved)
+        } else {
+            return
+        }
+        eqPresetName = name
+    }
+
+    // MARK: New episode alerts
+
+    var alertsNewEpisodes = UserDefaults.standard.bool(forKey: "podcastAlerts") {
+        didSet {
+            UserDefaults.standard.set(alertsNewEpisodes, forKey: "podcastAlerts")
+            if alertsNewEpisodes { EpisodeAlerts.turnOn() }
+        }
+    }
+
+    func announceNewEpisodes() async {
+        await EpisodeAlerts.announce(podcasts.latest(limit: 400), shows: podcasts.shows, enabled: alertsNewEpisodes)
+    }
+
     func applyEQ(_ preset: EQPreset) {
         eqPresetName = preset.name
         eqBands = preset.bands
@@ -476,7 +491,7 @@ final class AppModel {
 
     /// Keeps the profiles the same on every device that uses this Diffuse.
     func syncProfiles() async {
-        guard !syncingProfiles, sourcePreference != .off, let address = server.baseURL?.absoluteString else { return }
+        guard !syncingProfiles, let address = server.baseURL?.absoluteString else { return }
         syncingProfiles = true
         defer { syncingProfiles = false }
         let key = "syncedProfiles:" + address
@@ -563,7 +578,35 @@ final class AppModel {
     }
 
     /// Schedules the programme on now with the server, or cancels it.
+    /// Plays what's on from the beginning. A live stream can't go back past when you tuned in, so
+    /// this looks for the same film or episode in your Jellyfin library; false when it isn't there.
+    func startOver(_ video: PlayableVideo) async -> Bool {
+        guard jellyfin.isConnected, let now = liveChannels.first(where: { $0.key == video.channelKey })?.now else { return false }
+        func same(_ a: String?, _ b: String) -> Bool { a?.compare(b, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+        if let episode = now.subtitle, !episode.isEmpty {
+            let found = (try? await jellyfin.search(episode, type: "Episode")) ?? []
+            if let match = found.first(where: { same($0.name, episode) && same($0.seriesName, now.title) }) {
+                playJellyfin(match, fromStart: true)
+                return true
+            }
+        }
+        let films = (try? await jellyfin.search(now.title, type: "Movie")) ?? []
+        if let film = films.first(where: { same($0.name, now.title) }) {
+            playJellyfin(film, fromStart: true)
+            return true
+        }
+        return false
+    }
+
     func toggleRecording(_ video: PlayableVideo) {
+        // As a DVR only, Diffuse's guide isn't loaded until it's needed.
+        if server.isConnected && onAir(video) == nil && server.guideLoadedAt == nil {
+            Task {
+                await server.refreshGuide()
+                if server.guideLoadedAt != nil { toggleRecording(video) }
+            }
+            return
+        }
         guard case let (channel, programme)? = onAir(video), let id = programme.serverID else {
             liveError = server.isConnected ? "Diffuse has no guide entry for this channel right now." : "Recording needs a Diffuse server."
             return
@@ -584,7 +627,14 @@ final class AppModel {
     // MARK: Live TV source
 
     /// The connected server's channels and guide.
-    var usesServerLiveTV: Bool { server.isConnected && !server.lineup.isEmpty }
+    var usesServerLiveTV: Bool { fromDiffuse && server.isConnected && !server.lineup.isEmpty }
+
+    /// Diffuse's copy of a channel, which is what it can record.
+    func diffuseTwin(_ channel: Channel?) -> Channel? {
+        guard let channel, server.isConnected else { return nil }
+        if channel.serverID != nil { return channel }
+        return server.lineup.first { $0.number == channel.number && $0.name == channel.name }
+    }
     /// An M3U playlist and XMLTV guide work on their own; a connected Diffuse replaces them.
     let iptv = IPTVSource()
     var hasLiveTV: Bool { !liveChannels.isEmpty }

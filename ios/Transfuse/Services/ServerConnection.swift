@@ -90,6 +90,8 @@ final class ServerConnection {
         defaults.set(url.absoluteString, forKey: Self.remoteKey)
     }
     var isConnected: Bool { state == .connected }
+    /// Only recordings: its guide waits until something wants recording.
+    var dvrOnly = false
     var name: String { status?.name ?? baseURL?.host() ?? "Diffuse" }
     var tuners: Int { status?.tuners ?? 2 }
     /// Recordings capturing right now (kept current by the event stream).
@@ -247,7 +249,7 @@ final class ServerConnection {
             exits = s.vpnExits == true ? ((try? await api.exits()) ?? exits) : []
             lastError = nil
             state = .connected
-            await refreshGuide()
+            if !dvrOnly { await refreshGuide() }
         } catch let error as ServerError where error.isUnauthorized {
             state = .needsPassword
         } catch {

@@ -759,7 +759,9 @@ struct PlayerView: View {
 
     @ViewBuilder private func leadingTransport(large: Bool) -> some View {
         if video.isLive {
-            transportCaption(systemImage: "backward.end.fill", caption: "Start over", large: large) { position = 0 }
+            transportCaption(systemImage: "backward.end.fill", caption: "Start over", large: large) {
+                Task { if await !model.startOver(video) { position = 0 } }
+            }
         }
     }
 

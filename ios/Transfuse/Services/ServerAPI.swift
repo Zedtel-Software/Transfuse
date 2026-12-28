@@ -516,7 +516,7 @@ struct TransfuseAPI: Sendable {
 
     func sources() async throws -> SharedSources {
         // Plain decoding: these are the app's own keys, sent back as they were saved.
-        try JSONDecoder().decode(SharedSources.self, from: await send(request("GET", "/sources")))
+        try JSONDecoder().decode(SharedSources.self, from: await send(request("GET", "/sources", timeout: 6)))
     }
 
     func saveSources(_ sources: SharedSources) async throws {

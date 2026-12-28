@@ -152,13 +152,14 @@ struct RetroGuideView: View {
             let compact = geo.size.width < 600
             // A phone on its side has no room to stack the banner above the grid.
             let sideways = !compact && geo.size.height < 500
-            let playing = current.flatMap { $0.streamURL == nil ? nil : $0 }
+            let playing = current.flatMap { $0.streamURL == nil && $0.serverID == nil ? nil : $0 }
             VStack(spacing: 0) {
                 if sideways {
                     HStack(alignment: .top, spacing: 0) {
                         if let current {
                             VStack(spacing: 6) {
-                                if let playing { preview(playing) }
+                                // Leaves room for the bar below it and the legend.
+                                if let playing { preview(playing).frame(maxHeight: max(geo.size.height - 100, 80)) }
                                 nowBar(current)
                             }
                             .frame(width: geo.size.width * 0.4)
@@ -174,7 +175,7 @@ struct RetroGuideView: View {
                     }
                     listing(compact: compact)
                 }
-                RetroLegend(palette: palette, hint: compact || sideways ? "Tap row · tap show to watch" : "Tap a row to choose · tap a show to watch",
+                RetroLegend(palette: palette, hint: compact || sideways ? "" : "Tap a row to choose · tap a show to watch",
                             onRecord: { record() },
                             onInfo: { info = current },
                             onFav: { if let current { model.toggleFavorite(current) } },
@@ -230,7 +231,7 @@ struct RetroGuideView: View {
                 LinearGradient(colors: [palette.backgroundTop, palette.backgroundBottom], startPoint: .top, endPoint: .bottom)
                     .overlay {
                         if let current {
-                            if current.streamURL != nil && !compact {
+                            if (current.streamURL != nil || current.serverID != nil) && !compact {
                                 GuidePreview(channel: current).aspectRatio(16 / 9, contentMode: .fit).padding(14)
                             } else {
                                 ChannelTile(channel: current, size: compact ? 90 : 150)
@@ -372,13 +373,12 @@ struct RetroGuideView: View {
     }
 
     private func record() {
-        guard let current, let programme = current.now else { return }
-        guard current.serverID != nil else {
-            model.liveError = "Recording needs a Diffuse server."
+        guard let twin = model.diffuseTwin(current), let programme = twin.now, programme.serverID != nil else {
+            model.liveError = model.server.isConnected ? "Diffuse has no guide entry for this channel right now." : "Recording needs a Diffuse server."
             return
         }
         Task {
-            do { try await model.server.record(programme, on: current) } catch { model.liveError = error.localizedDescription }
+            do { try await model.server.record(programme, on: twin) } catch { model.liveError = error.localizedDescription }
         }
     }
 }
@@ -473,6 +473,10 @@ struct RetroLivePlayer: View {
         }
     }
 
+    private func startOver() {
+        Task { if await !model.startOver(video) { position = 0 } }
+    }
+
     private var slimBanner: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -485,7 +489,7 @@ struct RetroLivePlayer: View {
             HStack(spacing: 10) {
                 Text(channel?.now?.time ?? "").font(RetroPalette.font(11, bold: false)).monospacedDigit()
                 ProgressView(value: elapsed).tint(RetroPalette.gold)
-                Button("Start over") { position = 0 }
+                Button("Start over") { startOver() }
                     .font(RetroPalette.font(12)).foregroundStyle(RetroPalette.gold).buttonStyle(.plain)
             }
             .foregroundStyle(palette.subText)

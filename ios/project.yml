@@ -51,6 +51,9 @@ targets:
           - Montserrat-ExtraBold.ttf
         UIBackgroundModes:
           - audio
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - ca.zedtel.transfuse.podcasts
         NSLocalNetworkUsageDescription: Transfuse connects to your Diffuse server and other media servers on your network.
         # Bonjour types the app browses for (Diffuse advertises _transfuse._tcp).
         NSBonjourServices:

@@ -350,7 +350,7 @@ final class JellyfinConnection {
 
     func actors(_ term: String) async throws -> [JellyfinItem] {
         guard let api else { return [] }
-        return try await api.named("/Persons", term, extra: [URLQueryItem(name: "personTypes", value: "Actor")])
+        return try await api.named("/Persons", term)
     }
 
     func artists(_ term: String) async throws -> [JellyfinItem] {

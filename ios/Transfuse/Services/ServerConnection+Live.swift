@@ -51,7 +51,7 @@ extension ServerConnection {
     /// Keeps the lineup's progress current; reloads the guide every 15 minutes. Run from a `.task`.
     func keepGuideFresh() async {
         while !Task.isCancelled {
-            if isConnected {
+            if isConnected && !dvrOnly {
                 if let loaded = guideLoadedAt, Date().timeIntervalSince(loaded) < 15 * 60 {
                     rebuildLineup(now: .now)
                 } else {

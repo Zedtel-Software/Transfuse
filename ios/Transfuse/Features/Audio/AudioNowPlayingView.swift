@@ -23,23 +23,11 @@ struct AudioNowPlayingView: View {
                         .font(.zed(13, .semibold)).foregroundStyle(Palette.textPrimary)
                 }
                 Spacer()
-                Menu {
-                    if !live {
-                        Button { showsEQ = true } label: { Label("Equalizer", systemImage: "slider.vertical.3") }
-                    }
-                    Button { showsLyrics = true } label: { Label("Lyrics", systemImage: "quote.bubble") }
-                    Button { showsAirPlay = true } label: { Label("AirPlay & Output", systemImage: "airplayaudio") }
-                    if let item = model.audio.currentJellyfinItem {
-                        Divider()
-                        Button { addingToPlaylist = true } label: { Label("Add to Playlist…", systemImage: "text.badge.plus") }
-                        Button { model.startInstantMix(from: item) } label: { Label("Instant Mix", systemImage: "dot.radiowaves.left.and.right") }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold)).frame(width: 36, height: 36)
-                        .contentShape(Circle())
-                        .glassEffect(.regular.interactive(), in: .circle)
-                }
-                .accessibilityLabel("More")
+                NowPlayingMenu(live: live, itemID: model.audio.currentJellyfinItem?.id,
+                               onEQ: { showsEQ = true }, onLyrics: { showsLyrics = true }, onAirPlay: { showsAirPlay = true },
+                               onPlaylist: { addingToPlaylist = true },
+                               onMix: { if let item = model.audio.currentJellyfinItem { model.startInstantMix(from: item) } })
+                    .equatable()
             }
             .padding(.top, 12)
 
@@ -184,4 +172,36 @@ struct AudioNowPlayingView: View {
 
 #Preview {
     AudioNowPlayingView().environment(AppModel())
+}
+
+private struct NowPlayingMenu: View, @preconcurrency Equatable {
+    var live: Bool
+    var itemID: String?
+    var onEQ: () -> Void
+    var onLyrics: () -> Void
+    var onAirPlay: () -> Void
+    var onPlaylist: () -> Void
+    var onMix: () -> Void
+
+    static func == (a: Self, b: Self) -> Bool { a.live == b.live && a.itemID == b.itemID }
+
+    var body: some View {
+        Menu {
+            if !live {
+                Button(action: onEQ) { Label("Equalizer", systemImage: "slider.vertical.3") }
+            }
+            Button(action: onLyrics) { Label("Lyrics", systemImage: "quote.bubble") }
+            Button(action: onAirPlay) { Label("AirPlay & Output", systemImage: "airplayaudio") }
+            if itemID != nil {
+                Divider()
+                Button(action: onPlaylist) { Label("Add to Playlist…", systemImage: "text.badge.plus") }
+                Button(action: onMix) { Label("Instant Mix", systemImage: "dot.radiowaves.left.and.right") }
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 14, weight: .semibold)).frame(width: 36, height: 36)
+                .contentShape(Circle())
+                .glassEffect(.regular.interactive(), in: .circle)
+        }
+        .accessibilityLabel("More")
+    }
 }

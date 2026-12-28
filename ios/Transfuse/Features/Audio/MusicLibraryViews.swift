@@ -86,6 +86,7 @@ struct EqualizerView: View {
                 .opacity(model.eqEnabled ? 1 : 0.4)
                 .disabled(!model.eqEnabled)
 
+                myPresets
                 presetGroup("Music Styles", Presets.eqStylePresets)
                 presetGroup("Voice & Spoken", Presets.eqVoicePresets)
 
@@ -100,6 +101,35 @@ struct EqualizerView: View {
         .background(Palette.background.ignoresSafeArea())
         .navigationTitle("Equalizer")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @State private var naming = false
+    @State private var newName = ""
+
+    private var myPresets: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Eyebrow(text: "My Presets · \(model.customPresets.count) of \(AppModel.customPresetLimit)")
+            FlowLayout(spacing: 8) {
+                ForEach(model.customPresets) { preset in
+                    ChoiceChip(title: preset.name, selected: model.eqPresetName == preset.name, tint: Palette.highlight) {
+                        withAnimation(.snappy) { model.applyEQ(EQPreset(name: preset.name, bands: preset.bands)) }
+                    }
+                    .contextMenu {
+                        Button("Delete", role: .destructive) { model.customPresets.removeAll { $0.name == preset.name } }
+                    }
+                }
+                if model.customPresets.count < AppModel.customPresetLimit {
+                    ChoiceChip(title: "+ Save current", selected: false, tint: Palette.highlight) { newName = ""; naming = true }
+                }
+            }
+            Text("Touch and hold one of yours to delete it.").font(.zCaption).foregroundStyle(Palette.textTertiary)
+        }
+        .disabled(!model.eqEnabled)
+        .alert("Save preset", isPresented: $naming) {
+            TextField("Name", text: $newName)
+            Button("Save") { model.savePreset(newName) }
+            Button("Cancel", role: .cancel) {}
+        }
     }
 
     private func presetGroup(_ title: String, _ presets: [EQPreset]) -> some View {

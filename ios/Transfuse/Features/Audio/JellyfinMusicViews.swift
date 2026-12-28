@@ -388,6 +388,7 @@ struct JellyfinSongsView: View {
                 }
             }
             .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Palette.background.ignoresSafeArea())
         .navigationTitle(list.rawValue)

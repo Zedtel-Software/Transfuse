@@ -58,37 +58,24 @@ struct SourcesView: View {
         }
     }
 
-    @State private var sharing = ""
-
     private var diffuseSharing: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Eyebrow(text: "Your devices, through Diffuse")
-            HStack(spacing: 10) {
-                Button("Save mine to Diffuse") {
-                    share("Saved. Other devices get these when they connect.") { try await model.saveSourcesToDiffuse() }
-                }
-                Button("Check now") {
-                    share("Checked.") { await model.resolveSources() }
-                }
+            Eyebrow(text: "Use Diffuse for")
+            Picker("Use Diffuse for", selection: Binding(get: { model.chosenMode.flatMap(DiffuseMode.init) ?? model.diffuseMode },
+                                                         set: { model.chosenMode = $0.rawValue })) {
+                ForEach(DiffuseMode.allCases, id: \.self) { Text($0.label).tag($0) }
             }
-            .buttonStyle(.glass)
-            Picker("Order", selection: Binding(get: { model.sourcePreference }, set: { preference in
-                model.sourcePreference = preference
-                share("Using: " + preference.label.lowercased() + ".") { await model.resolveSources() }
-            })) {
-                ForEach(SourcePreference.allCases, id: \.self) { Text($0.label).tag($0) }
-            }
-            .pickerStyle(.menu)
-            Text(sharing.isEmpty ? "Includes sign-ins and keys, kept on your Diffuse server behind its password." : sharing)
-                .font(.zCaption).foregroundStyle(Palette.textTertiary)
+            .pickerStyle(.segmented)
+            Text(note).font(.zCaption).foregroundStyle(Palette.textTertiary)
         }
     }
 
-    private func share(_ done: String, _ work: @escaping () async throws -> Void) {
-        sharing = "Working…"
-        Task {
-            do { try await work(); sharing = done } catch { sharing = error.localizedDescription }
-        }
+    private var note: String {
+        if let chosen = model.chosenMode, chosen != model.diffuseMode.rawValue { return "Close and reopen Transfuse to switch." }
+        if model.diffuseMode == .off { return "Media comes from your own addresses." }
+        if model.diffuseMode == .dvr { return "Media comes from your own addresses. Diffuse only records." }
+        return model.fromDiffuse ? "Media comes from Diffuse. Add sources on its web page."
+            : "Diffuse couldn't be reached at launch, so your own addresses are in use."
     }
 
     private var content: some View {
