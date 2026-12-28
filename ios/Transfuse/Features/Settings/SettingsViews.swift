@@ -44,9 +44,6 @@ struct SettingsView: View {
                     } label: {
                         Label("Smart Skip", systemImage: "forward.fill")
                     }
-                    Toggle(isOn: Bindable(model.sleep).dontRememberProgress) {
-                        Label("Sleep: don't remember progress", systemImage: "moon.zzz")
-                    }
                     row(.equalizer, "Equalizer", "slider.vertical.3", 40)
                 }
 

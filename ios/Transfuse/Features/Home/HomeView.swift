@@ -40,7 +40,7 @@ struct HomeView: View {
                     }
                 }
                 .padding(.bottom, 32)
-                .containerRelativeFrame(.horizontal)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .ignoresSafeArea(edges: .top)
             .navigationDestination(for: AudioRoute.self) { AudioDestination(route: $0) }

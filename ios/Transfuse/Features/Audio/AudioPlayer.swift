@@ -185,7 +185,7 @@ final class AudioPlayer {
         isPlaying = false
         updateNowPlaying()
         savePodcastProgress()
-        if let stream { Task { await jellyfin?.reportProgress(stream, position: position, paused: true) } }
+        if !ignoresProgress, let stream { Task { await jellyfin?.reportProgress(stream, position: position, paused: true) } }
     }
 
     /// −15 / +30 seconds (podcasts).
@@ -203,6 +203,7 @@ final class AudioPlayer {
     /// Stops and clears the queue (the mini player falls back to the design's demo).
     func stop() {
         reportStopped()
+        onStopped?()
         loading?.cancel()
         titles?.cancel()
         player.replaceCurrentItem(with: nil)
@@ -283,7 +284,7 @@ final class AudioPlayer {
                 isLoading = false
                 updateNowPlaying()
                 loadArtwork(item.track.artwork)
-                if let stream { await jellyfin?.reportStart(stream, position: 0) }
+                if !ignoresProgress, let stream { await jellyfin?.reportStart(stream, position: 0) }
             } catch {
                 guard !Task.isCancelled else { return }
                 isLoading = false
@@ -304,7 +305,7 @@ final class AudioPlayer {
             return
         }
         if !isLive, let d = player.currentItem?.duration, d.isNumeric, d.seconds > 0 { duration = d.seconds }
-        if let stream, isPlaying, Date().timeIntervalSince(lastReport) > 10 {
+        if !ignoresProgress, let stream, isPlaying, Date().timeIntervalSince(lastReport) > 10 {
             lastReport = Date()
             let at = position
             Task { await jellyfin?.reportProgress(stream, position: at, paused: false) }
@@ -312,8 +313,20 @@ final class AudioPlayer {
         if currentPodcast != nil, isPlaying, Date().timeIntervalSince(lastPodcastSave) > 5 { savePodcastProgress() }
     }
 
+    @ObservationIgnored private var ignoresProgress = false
+
+    @ObservationIgnored var onStopped: (() -> Void)?
+
+    func setIgnoresProgress(_ on: Bool) {
+        if on {
+            savePodcastProgress()
+            if let stream { let at = position, playing = isPlaying; Task { await jellyfin?.reportProgress(stream, position: at, paused: !playing) } }
+        }
+        ignoresProgress = on
+    }
+
     private func savePodcastProgress(at seconds: TimeInterval? = nil) {
-        guard let episode = currentPodcast else { return }
+        guard !ignoresProgress, let episode = currentPodcast else { return }
         lastPodcastSave = Date()
         onPodcastProgress?(episode, seconds ?? position, duration > 0 ? duration : nil)
     }
@@ -340,6 +353,7 @@ final class AudioPlayer {
         guard let stream else { return }
         let at = seconds ?? position
         self.stream = nil
+        guard !ignoresProgress else { return }
         Task { await jellyfin?.reportStopped(stream, position: at) }
     }
 

@@ -158,6 +158,10 @@ final class AppModel {
     }
 
     func watchSleepTimer() {
+        audio.onStopped = { [weak self] in
+            if self?.playingVideo == nil { self?.sleep.ignoresProgress = false }
+        }
+        sleep.onIgnore = { [weak self] on in self?.audio.setIgnoresProgress(on) }
         sleep.onChange = { [weak self] in
             guard let self else { return }
             sleepWait?.cancel()
@@ -175,14 +179,8 @@ final class AppModel {
         audio.stopsAfterCurrent = endOfEpisode
         guard let endsAt = sleep.endsAt, !endOfEpisode else { return }
         let wait = endsAt.timeIntervalSinceNow
-        // Setting the timer is the last thing you're known to have done.
-        let mark = audio.position
-        let track = audio.current?.id
         if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
         guard !Task.isCancelled, sleep.endsAt == endsAt else { return }
-        if sleep.dontRememberProgress, playingVideo == nil, audio.isPlaying, !audio.isLive, audio.current?.id == track {
-            audio.seek(to: mark)
-        }
         audio.pause()
         sleep.expire()
     }
@@ -677,7 +675,15 @@ final class SleepTimer {
     }
     /// Goes up each time a timer runs out; the video player pauses when it does.
     private(set) var expirations = 0
-    var dontRememberProgress = true
+    /// Playback carries on, but your place stays where it was when this was turned on.
+    var ignoresProgress = false {
+        didSet {
+            guard ignoresProgress != oldValue else { return }
+            if ignoresProgress { cancel() }
+            onIgnore?(ignoresProgress)
+        }
+    }
+    @ObservationIgnored var onIgnore: ((Bool) -> Void)?
 
     var isActive: Bool { mode != nil }
 
@@ -687,6 +693,7 @@ final class SleepTimer {
         case .minutes(let minutes): endsAt = Date().addingTimeInterval(TimeInterval(minutes * 60))
         case .endOfEpisode: endsAt = Date().addingTimeInterval(episodeRemaining)
         }
+        ignoresProgress = false
         held = nil
         if !playing { setPlaying(false) }
         onChange?()

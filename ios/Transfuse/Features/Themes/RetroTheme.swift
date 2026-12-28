@@ -147,21 +147,31 @@ struct RetroGuideView: View {
     var body: some View {
         GeometryReader { geo in
             let compact = geo.size.width < 600
+            // A phone on its side has no room to stack the banner above the grid.
+            let sideways = !compact && geo.size.height < 500
+            let playing = current.flatMap { $0.streamURL == nil ? nil : $0 }
             VStack(spacing: 0) {
-                if compact, let current, current.streamURL != nil {
-                    GuidePreview(channel: current).aspectRatio(16 / 9, contentMode: .fit).padding(.horizontal, 10).padding(.bottom, 6)
-                }
-                banner(compact: compact).frame(height: compact ? 190 : 288)
-                timeHeader(compact: compact)
-                ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                            guideRow(row, index: index, compact: compact)
+                if sideways {
+                    HStack(alignment: .top, spacing: 0) {
+                        if let current {
+                            VStack(spacing: 6) {
+                                if let playing { preview(playing) }
+                                nowBar(current)
+                            }
+                            .frame(width: geo.size.width * 0.4)
                         }
+                        listing(compact: true)
                     }
-                    .padding(4)
+                } else {
+                    if compact, let playing {
+                        preview(playing)
+                        nowBar(playing).padding(.vertical, 6)
+                    } else {
+                        banner(compact: compact).frame(height: compact ? 190 : 288)
+                    }
+                    listing(compact: compact)
                 }
-                RetroLegend(palette: palette, hint: compact ? "Tap row · tap show to watch" : "PAGE ▲▼  ·  DAY ◀▶  ·  ◀ REW to start",
+                RetroLegend(palette: palette, hint: compact || sideways ? "Tap row · tap show to watch" : "PAGE ▲▼  ·  DAY ◀▶  ·  ◀ REW to start",
                             onRecord: { record() },
                             onInfo: { info = current },
                             onFav: { favoritesOnly.toggle() })
@@ -170,6 +180,38 @@ struct RetroGuideView: View {
         }
         .environment(\.colorScheme, .dark)
         .navigationDestination(item: $info) { ProgramInfoView(channel: $0) }
+    }
+
+    private func preview(_ channel: Channel) -> some View {
+        GuidePreview(channel: channel).aspectRatio(16 / 9, contentMode: .fit).padding(.horizontal, 10)
+    }
+
+    private func listing(compact: Bool) -> some View {
+        VStack(spacing: 0) {
+            timeHeader(compact: compact)
+            ScrollView {
+                VStack(spacing: 4) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                        guideRow(row, index: index, compact: compact)
+                    }
+                }
+                .padding(4)
+            }
+        }
+    }
+
+    /// What's on the chosen channel, in two lines.
+    private func nowBar(_ channel: Channel) -> some View {
+        HStack(spacing: 10) {
+            Text(channel.number).font(RetroPalette.font(20)).foregroundStyle(RetroPalette.gold)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(channel.now?.title ?? channel.name).font(RetroPalette.font(15)).foregroundStyle(.white).lineLimit(1)
+                Text([channel.name, channel.now?.time].compactMap { $0 }.joined(separator: " · "))
+                    .font(RetroPalette.font(11)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
     }
 
     private func banner(compact: Bool) -> some View {

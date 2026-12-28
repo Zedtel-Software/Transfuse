@@ -122,15 +122,18 @@ struct PlayerView: View {
             }
         }
         .onDisappear {
+            let keepsPlace = model.sleep.ignoresProgress
             // Unless another episode or channel has already taken over.
+            scrobble(.stop)
             if model.playingVideo == nil {
+                model.sleep.cancel()
+                model.sleep.ignoresProgress = false
                 UIApplication.shared.isIdleTimerDisabled = false
                 model.sleep.setPlaying(model.audio.isPlaying)
             }
-            scrobble(.stop)
             engine?.stop()
             if let session = video.liveSession { Task { await model.server.leave(session) } }
-            if let stream = jellyfin {
+            if !keepsPlace, let stream = jellyfin {
                 let stoppedAt = position
                 Task { await model.jellyfin.reportStopped(stream, position: stoppedAt) }
             }
@@ -142,11 +145,13 @@ struct PlayerView: View {
         .task(id: jellyfin?.url) {
             // Jellyfin: report playback so Continue Watching and other devices stay current.
             guard let stream = jellyfin else { return }
-            await model.jellyfin.reportStart(stream, position: position)
+            if !model.sleep.ignoresProgress { await model.jellyfin.reportStart(stream, position: position) }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
                 guard !Task.isCancelled else { return }
-                await model.jellyfin.reportProgress(stream, position: position, paused: !isPlaying)
+                if !model.sleep.ignoresProgress {
+                    await model.jellyfin.reportProgress(stream, position: position, paused: !isPlaying)
+                }
             }
         }
         .task(id: video.liveSession?.id) {
@@ -171,17 +176,16 @@ struct PlayerView: View {
             if video.isLive, let edge, edge > 0 { liveEdge = max(edge, position) }
         }
         .onChange(of: engine?.currentTime) { _, time in
-            guard let time, abs(time - position) > 0.01 else { return }
+            guard let time, time > 0, abs(time - position) > 0.01 else { return }
             position = time
             if video.isLive { liveEdge = max(liveEdge, time) }
             if let segment = currentSegment, model.autoSkip.contains(segment.kind) { skip(segment) }
         }
-        .onChange(of: model.sleep.endsAt) { _, endsAt in
-            if endsAt != nil { activePosition = position }
-        }
-        .onChange(of: showsChrome) { _, shown in if shown { activePosition = position } }  // a tap, not the fade
-        .onChange(of: model.sleep.expirations) {
-            if model.sleep.dontRememberProgress, !video.isLive, let activePosition { position = activePosition }
+        .onChange(of: model.sleep.ignoresProgress) { _, on in
+            // One last save of where you are; nothing after it.
+            guard on, let stream = jellyfin else { return }
+            let at = position
+            Task { await model.jellyfin.reportProgress(stream, position: at, paused: !isPlaying) }
         }
         .onChange(of: position) { _, new in
             // Scrubbing, ±10 s, chapters and Smart Skip all move `position`; follow them.
@@ -224,7 +228,7 @@ struct PlayerView: View {
 
     /// Tells Trakt (when signed in) what's playing: movies and episodes with known ids.
     private func scrobble(_ action: TraktScrobbleAction) {
-        guard !video.isLive, video.url != nil, let item = video.identity?.traktItem else { return }
+        guard !model.sleep.ignoresProgress, !video.isLive, video.url != nil, let item = video.identity?.traktItem else { return }
         let progress = duration > 1 ? position / duration : 0
         Task { await model.trakt.scrobble(action, item: item, progress: progress) }
     }
@@ -256,7 +260,6 @@ struct PlayerView: View {
         return max(60, stop?.timeIntervalSinceNow ?? 3600)
     }
     /// Where you were when you last touched the player or set the sleep timer.
-    @State private var activePosition: TimeInterval?
 
     @State private var keptWatching = false
     @State private var countdown = 10
@@ -819,7 +822,7 @@ struct PlayerView: View {
 
     private var sleepLabel: some View {
         Button { sheet = .sleep } label: {
-            Image(systemName: model.sleep.isActive ? "moon.zzz.fill" : "moon.zzz")
+            Image(systemName: model.sleep.isActive || model.sleep.ignoresProgress ? "moon.zzz.fill" : "moon.zzz")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(model.sleep.isActive ? Palette.Zedtel.goldLight : .white)
                 .frame(minWidth: 44, minHeight: 46).contentShape(Rectangle())
