@@ -45,6 +45,11 @@ enum SeriesFormat {
     static func summary(_ series: ServerSeries, channel: String?) -> String {
         var parts: [String] = []
         if let channel { parts.append(channel) }
+        if series.guide == true {
+            parts.append(series.newOnly == true ? "New episodes" : "Every episode")
+            if let keep = series.keepLatest, keep > 0 { parts.append("keeps \(keep)") }
+            return parts.joined(separator: " · ")
+        }
         let days = series.weekdays.count == 7 ? "Every day" : series.weekdays.sorted().map { dayNames[$0] }.joined(separator: ", ")
         parts.append("\(days) at \(series.startLocal)")
         parts.append(DVRFormat.duration(TimeInterval(series.durationSeconds)))

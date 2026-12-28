@@ -186,6 +186,9 @@ struct ServerSeries: Decodable, Identifiable, Hashable, Sendable {
     /// Keep only this many finished episodes (nil or 0 = all).
     var keepLatest: Int?
     var cancelled: Bool?
+    /// Follows the guide rather than days and times.
+    var guide: Bool?
+    var newOnly: Bool?
 
     var isActive: Bool { cancelled != true }
 }

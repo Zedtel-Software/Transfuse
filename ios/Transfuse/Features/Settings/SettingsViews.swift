@@ -49,7 +49,7 @@ struct SettingsView: View {
                     }
                     Toggle(isOn: $timeWarp) {
                         Label("Time Warp on live TV", systemImage: "gobackward")
-                        Text("Library channels always rewind. On streams it's best effort: only from when you tune in, and not every stream allows it.")
+                        Text("Supported on every Diffuse channel. Needs to be configured for non-Diffuse channels.")
                     }
                     if timeWarp {
                         Picker("Keep up to", selection: $timeWarpMinutes) {
@@ -66,6 +66,8 @@ struct SettingsView: View {
                     row(.appearance, "Appearance", "paintpalette", 300)
                     row(.devices, "Devices & Battery", "battery.75percent", 145)
                 }
+
+                ResetSection()
 
                 Section {
                     HStack {

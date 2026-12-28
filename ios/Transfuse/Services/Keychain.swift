@@ -37,6 +37,11 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
+    /// Every sign-in and key this app has kept.
+    static func deleteAll() {
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service] as CFDictionary)
+    }
+
     static func delete(account: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -48,6 +53,11 @@ enum Keychain {
     #else
     nonisolated(unsafe) private static var memory: [String: String] = [:]
     private static let lock = NSLock()
+
+    static func deleteAll() {
+        lock.lock(); defer { lock.unlock() }
+        memory = [:]
+    }
     static func save(_ value: String, account: String) { lock.lock(); memory[account] = value; lock.unlock() }
     static func read(account: String) -> String? { lock.lock(); defer { lock.unlock() }; return memory[account] }
     static func delete(account: String) { lock.lock(); memory[account] = nil; lock.unlock() }
