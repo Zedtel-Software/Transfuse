@@ -137,7 +137,11 @@ final class CalibreConnection {
     }
 
     var isConnected: Bool { state == .connected }
-    var name: String { root?.title ?? baseURL?.host ?? "Calibre" }
+    var name: String {
+        // "calibre Library" is the content server naming itself, not a library of yours.
+        if let title = root?.title, title.caseInsensitiveCompare("calibre Library") != .orderedSame { return title }
+        return "Calibre"
+    }
 
     private static func account(_ url: URL) -> String { "calibre:" + url.absoluteString }
 

@@ -1,4 +1,5 @@
 import PDFKit
+import MediaPlayer
 import SwiftUI
 import UIKit
 import WebKit
@@ -21,6 +22,20 @@ struct ShelfReaderView: View {
     @State private var fraction = 0.0
     @State private var failure: String?
     @State private var showsContents = false
+    @State private var showsVolume = false
+
+    /// Radio steps through your stations; anything else through its queue.
+    private func step(_ direction: Int) {
+        if let station = model.audio.currentRadio {
+            let all = model.radio.stations
+            guard let i = all.firstIndex(where: { $0.id == station.id }), all.count > 1 else { return }
+            model.playRadio(all[(i + direction + all.count) % all.count])
+        } else if direction > 0 {
+            model.audio.next()
+        } else {
+            model.audio.previous()
+        }
+    }
 
     init(book: ShelfBook) {
         self.book = book
@@ -87,6 +102,19 @@ struct ShelfReaderView: View {
             }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
+            if model.audio.current != nil {
+                Button { step(-1) } label: { Image(systemName: "backward.fill") }
+                    .accessibilityLabel("Previous")
+                Button { model.audio.toggle() } label: { Image(systemName: model.audio.isPlaying ? "pause.fill" : "play.fill") }
+                    .accessibilityLabel(model.audio.isPlaying ? "Pause" : "Play")
+                Button { step(1) } label: { Image(systemName: "forward.fill") }
+                    .accessibilityLabel("Next")
+                Button { showsVolume = true } label: { Image(systemName: "speaker.wave.2.fill") }
+                    .accessibilityLabel("Volume")
+                    .popover(isPresented: $showsVolume) {
+                        ReaderVolume().frame(width: 260, height: 34).padding(18).presentationCompactAdaptation(.popover)
+                    }
+            }
             Menu {
                 if book.isEPUB {
                     Section("Text Size") {
@@ -423,4 +451,10 @@ struct PDFReaderView: UIViewRepresentable {
             parent.onPage(index, document.pageCount)
         }
     }
+}
+
+/// The device volume slider.
+private struct ReaderVolume: UIViewRepresentable {
+    func makeUIView(context: Context) -> MPVolumeView { MPVolumeView() }
+    func updateUIView(_ view: MPVolumeView, context: Context) {}
 }

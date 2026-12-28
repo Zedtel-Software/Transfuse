@@ -64,6 +64,7 @@ struct RadioSection: View {
                 }
             }
         }
+        .task(id: radio.stations.count) { await radio.findArtwork() }
         .sheet(isPresented: $adding) { StationEditor(station: nil) }
         .sheet(item: $editing) { StationEditor(station: $0) }
         .confirmationDialog("Delete “\(deleting?.name ?? "")”?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),

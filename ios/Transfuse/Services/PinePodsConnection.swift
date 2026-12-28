@@ -60,13 +60,13 @@ final class PinePodsConnection {
                 for episode in listed { episodes[episode.episodeurl] = episode }
                 let items = listed.compactMap { e -> PodcastItem? in
                     guard let audio = URL(string: e.episodeurl) else { return nil }
-                    return PodcastItem(id: e.episodeurl, feedURL: feed, title: e.episodetitle ?? "Episode",
-                                       summary: e.episodedescription ?? "", published: e.episodepubdate.flatMap(PinePodsAPI.date),
+                    return PodcastItem(id: e.episodeurl, feedURL: feed, title: PodcastText.plain(e.episodetitle ?? "Episode"),
+                                       summary: PodcastText.plain(e.episodedescription ?? ""), published: e.episodepubdate.flatMap(PinePodsAPI.date),
                                        duration: e.episodeduration.flatMap { $0 > 0 ? $0 : nil }, audioURL: audio,
                                        artwork: e.episodeartwork.flatMap { URL(string: $0) })
                 }
                 library.adopt(PodcastShow(feedURL: feed, title: show.podcastname ?? feed.host() ?? "Podcast",
-                                          author: show.author ?? "", summary: show.description ?? "",
+                                          author: show.author ?? "", summary: PodcastText.plain(show.description ?? ""),
                                           artwork: show.artworkurl.flatMap { URL(string: $0) }), episodes: items)
                 synced += 1
                 for local in library.episodesByFeed[feed.absoluteString] ?? [] {

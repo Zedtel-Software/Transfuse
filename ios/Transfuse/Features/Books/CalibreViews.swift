@@ -166,16 +166,7 @@ struct CalibreCatalogView: View {
         guard embedded else { return all }
         let libraries = all.filter { $0.title.hasPrefix(Self.libraryPrefix) }
         guard librariesOnly else { return all.filter { !$0.title.hasPrefix(Self.libraryPrefix) } }
-        // Calibre lists only the other libraries; put the one you're connected to first.
-        var current: [OPDSEntry] = []
-        if var first = libraries.first, let address = calibre.baseURL {
-            first.id = "current"
-            first.title = calibre.name
-            first.summary = "The library you're connected to"
-            first.navigation = address
-            current = [first]
-        }
-        return current + libraries.map { entry in
+        return libraries.map { entry in
             var entry = entry
             entry.title = String(entry.title.dropFirst(Self.libraryPrefix.count))
             entry.summary = ""

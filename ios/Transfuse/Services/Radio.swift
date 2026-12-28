@@ -48,6 +48,47 @@ enum RadioSectionKind: String, CaseIterable, Identifiable {
     init(_ value: String?) { self = value.flatMap(Self.init(rawValue:)) ?? .web }
 }
 
+/// A web station's art: the icon its own website offers.
+enum StationArt {
+    /// "stream.example.fm" is served by the site at "example.fm".
+    static func website(for stream: URL) -> URL? {
+        guard var host = stream.host?.lowercased(), host.contains(where: \.isLetter) else { return nil }
+        var parts = host.split(separator: ".")
+        while parts.count > 2, ["stream", "streams", "listen", "live", "radio", "ice", "icecast", "audio", "media", "www"]
+                .contains(where: { parts[0].hasPrefix($0) }) { parts.removeFirst() }
+        host = parts.joined(separator: ".")
+        return URL(string: "https://\(host)/")
+    }
+
+    /// Image links in a page, best first: the touch icon, the sharing picture, then any icon.
+    static func links(in html: String, page: URL) -> [URL] {
+        func tags(_ name: String) -> [String] {
+            guard let regex = try? NSRegularExpression(pattern: "<\(name)\\b[^>]*>", options: .caseInsensitive) else { return [] }
+            return regex.matches(in: html, range: NSRange(html.startIndex..., in: html)).compactMap { Range($0.range, in: html).map { String(html[$0]) } }
+        }
+        func value(_ key: String, _ tag: String) -> String? {
+            guard let regex = try? NSRegularExpression(pattern: "\\b\(key)\\s*=\\s*[\"']([^\"']*)[\"']", options: .caseInsensitive),
+                  let match = regex.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag)),
+                  let range = Range(match.range(at: 1), in: tag) else { return nil }
+            return String(tag[range]).replacingOccurrences(of: "&amp;", with: "&")
+        }
+        let icons = tags("link").map { (rel: value("rel", $0)?.lowercased() ?? "", href: value("href", $0)) }
+        let shared = tags("meta").filter { value("property", $0)?.lowercased() == "og:image" }.compactMap { value("content", $0) }
+        let found = icons.filter { $0.rel.contains("apple-touch-icon") }.compactMap(\.href) + shared
+            + icons.filter { $0.rel.split(separator: " ").contains("icon") }.compactMap(\.href)
+            + ["/apple-touch-icon.png"]
+        // UIImage can't draw SVG.
+        return found.compactMap { URL(string: $0, relativeTo: page)?.absoluteURL }
+            .filter { $0.scheme?.hasPrefix("http") == true && $0.pathExtension.lowercased() != "svg" }
+    }
+
+    static func isImage(_ data: Data) -> Bool {
+        let head = [UInt8](data.prefix(4))
+        return head.starts(with: [0x89, 0x50, 0x4E, 0x47]) || head.starts(with: [0xFF, 0xD8, 0xFF])
+            || head.starts(with: [0x47, 0x49, 0x46]) || head.starts(with: [0, 0, 1, 0])
+    }
+}
+
 /// Station links: playlists (.pls, .m3u) are read for their first stream; HLS and direct
 /// streams play as they are.
 enum RadioStreams {
@@ -146,6 +187,8 @@ final class RadioLibrary {
     private let defaults: UserDefaults
     private let fetch: Fetch
     private static let key = "WebRadioStations"
+    private var searched: Set<URL> = []
+    private var found: [URL: URL] = [:]
 
     init(defaults: UserDefaults = .standard, fetch: Fetch? = nil) {
         self.defaults = defaults
@@ -198,6 +241,23 @@ final class RadioLibrary {
         stations.append(station)
         save()
         return station
+    }
+
+    /// Fills in missing art for web stations. Over-the-air ones have no website to ask.
+    func findArtwork() async {
+        for station in stations where station.artwork == nil && RadioSectionKind(station.kind) != .terrestrial {
+            guard let site = StationArt.website(for: station.streamURL), !searched.contains(site) || found[site] != nil else { continue }
+            searched.insert(site)
+            if found[site] == nil, let page = try? await fetch(site) {
+                for link in StationArt.links(in: String(decoding: page, as: UTF8.self), page: site).prefix(5) {
+                    if let data = try? await fetch(link), StationArt.isImage(data) { found[site] = link; break }
+                }
+            }
+            if let art = found[site], let i = stations.firstIndex(where: { $0.id == station.id }) {
+                stations[i].artwork = art
+                save()
+            }
+        }
     }
 
     func update(_ station: WebRadioStation) {

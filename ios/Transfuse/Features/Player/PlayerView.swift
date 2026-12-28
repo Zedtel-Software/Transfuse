@@ -864,8 +864,9 @@ struct TrailingIconLabelStyle: LabelStyle {
     }
 }
 
-/// Scrubber with chapter ticks, Smart Skip segments and an optional live-edge tick. With
-/// trickplay, dragging shows the frame under the thumb.
+/// Timeline with chapter ticks, Smart Skip segments and an optional live-edge tick. Dragging
+/// moves from where you are (the picture follows), slower the further the finger slides up,
+/// with the frame under it when the server has trickplay images.
 struct Scrubber: View {
     @Binding var value: Double
     var marks: [Double] = []
@@ -876,41 +877,80 @@ struct Scrubber: View {
     var trickplay: Trickplay? = nil
     var duration: TimeInterval = 0
 
-    @State private var dragging = false
+    @State private var scrubbed: Double?
+    @State private var lastX: CGFloat = 0
+    @State private var rate = 1.0
+
+    private var shown: Double { min(max(scrubbed ?? value, 0), 1) }
 
     var body: some View {
-        VStack(spacing: 2) {
-            Slider(value: Binding(get: { min(max(value, 0), 1) }, set: { value = $0 }), in: 0...1) { editing in
-                withAnimation(.easeOut(duration: 0.15)) { dragging = editing }
+        GeometryReader { geo in
+            let width = max(geo.size.width, 1)
+            let thickness: CGFloat = scrubbed == nil ? 5 : 9
+            ZStack(alignment: .leading) {
+                Capsule().fill(track)
+                Rectangle().fill(tint).frame(width: width * shown)
+                ForEach(segments, id: \.self) { segment in
+                    Rectangle()
+                        .fill(segment.kind == .commercial ? Palette.Zedtel.gold : Color.tile(hue: 200, brightness: 0.8))
+                        .frame(width: width * (segment.end - segment.start))
+                        .offset(x: width * segment.start)
+                }
+                ForEach(marks, id: \.self) { mark in
+                    Rectangle().fill(.black.opacity(0.5)).frame(width: 2).offset(x: width * mark)
+                }
+                if liveEdge { Rectangle().fill(Palette.live).frame(width: 3).offset(x: width - 3) }
             }
-            .tint(tint)
+            .frame(height: thickness)
+            .clipShape(Capsule())
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { drag in
+                        let start = scrubbed ?? shown
+                        if scrubbed == nil { lastX = drag.startLocation.x }
+                        let up = -drag.translation.height
+                        rate = up < 60 ? 1 : up < 130 ? 0.5 : up < 210 ? 0.25 : 0.1
+                        let next = min(max(start + Double((drag.location.x - lastX) / width) * rate, 0), 1)
+                        lastX = drag.location.x
+                        scrubbed = next
+                        value = next
+                    }
+                    .onEnded { _ in scrubbed = nil }
+            )
             .overlay(alignment: .topLeading) {
-                GeometryReader { geo in
-                    if dragging, let trickplay, duration > 0, let tile = trickplay.tile(at: value * duration) {
-                        let previewWidth: CGFloat = 168
-                        let previewHeight = previewWidth * CGFloat(trickplay.height) / CGFloat(max(trickplay.width, 1))
-                        TrickplayPreview(trickplay: trickplay, tile: tile, width: previewWidth, time: value * duration)
-                            .offset(x: min(max(geo.size.width * value - previewWidth / 2, 0), max(geo.size.width - previewWidth, 0)),
-                                    y: -(previewHeight + 14))
-                            .transition(.opacity)
-                    }
-                }
-                .allowsHitTesting(false)
-            }
-            // Smart Skip segments, under the slider.
-            if !segments.isEmpty {
-                GeometryReader { geo in
-                    ForEach(segments, id: \.self) { segment in
-                        Capsule()
-                            .fill(segment.kind == .commercial ? Palette.Zedtel.gold : Color.tile(hue: 200, brightness: 0.8))
-                            .frame(width: geo.size.width * (segment.end - segment.start))
-                            .offset(x: geo.size.width * segment.start)
-                    }
-                }
-                .frame(height: 3)
+                if let scrubbed { preview(at: scrubbed, width: width).allowsHitTesting(false) }
             }
         }
-        .frame(minHeight: 26)
+        .frame(height: 30)
+        .animation(.easeOut(duration: 0.15), value: scrubbed == nil)
+        .accessibilityElement()
+        .accessibilityAdjustableAction { direction in
+            value = min(max(value + (direction == .increment ? 0.02 : -0.02), 0), 1)
+        }
+    }
+
+    private func preview(at fraction: Double, width: CGFloat) -> some View {
+        let cardWidth: CGFloat = 220
+        let x = min(max(width * fraction - cardWidth / 2, 0), max(width - cardWidth, 0))
+        let tile = duration > 0 ? trickplay?.tile(at: fraction * duration) : nil
+        let height = tile == nil ? 0 : cardWidth * CGFloat(trickplay?.height ?? 9) / CGFloat(max(trickplay?.width ?? 16, 1))
+        return ZStack(alignment: .topLeading) {
+            if let trickplay, let tile {
+                TrickplayPreview(trickplay: trickplay, tile: tile, width: cardWidth, time: fraction * duration)
+                    .offset(x: x, y: -(height + 34))
+            }
+            VStack(spacing: 2) {
+                Text(rate == 1 ? "Hi-Speed Scrubbing" : rate == 0.5 ? "Half-Speed Scrubbing" : rate == 0.25 ? "Quarter-Speed Scrubbing" : "Fine Scrubbing")
+                    .font(.zed(14, .semibold))
+                Text("Slide your finger up to adjust the scrubbing rate.").font(.zed(12)).opacity(0.7)
+            }
+            .foregroundStyle(.white).shadow(radius: 4)
+            .frame(width: width)
+            .offset(y: -(height + 84))
+        }
+        .frame(width: width, alignment: .topLeading)
     }
 }
 
