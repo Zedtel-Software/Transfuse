@@ -111,7 +111,7 @@ struct PlayerView: View {
     private var opened: some View {
         framed
         .onAppear {
-            pip.restored = { if isPlaying { engine?.play(rate: speed) } }
+            pip.restored = { if isPlaying { self.engine?.play(rate: speed) } }
             guard engine == nil, let url = video.url else { return }
             let engine = PlaybackEngine(url: url, start: video.position)
             if let jellyfin { engine.subtitleOnLoad = Self.subtitleWish(for: jellyfin) }
