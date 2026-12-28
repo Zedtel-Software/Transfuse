@@ -124,6 +124,7 @@ struct SleepModeSheet: View {
             .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 1))
         }
+            .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(.white)
         .padding(.horizontal, 22)
         .padding(.top, 28)

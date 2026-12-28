@@ -56,6 +56,7 @@ struct JellyfinMovieView: View {
                     .padding(.top, 26)
                 }
             }
+                .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 32)
         }
         .ignoresSafeArea(edges: .top)

@@ -590,30 +590,24 @@ final class AppModel {
         return films.first { same($0.name, programme.title) }
     }
 
-    /// Plays what's on from the beginning. A live stream can't go back past what was kept, so
-    /// this looks for it in your library; false when it isn't there.
+    /// Time Warp to the programme's start. A live stream can't go back past what was kept, so
+    /// this plays it from your library, remembering the channel; false when it isn't there.
     func startOver(_ video: PlayableVideo) async -> Bool {
-        guard let now = liveChannels.first(where: { $0.key == video.channelKey })?.now,
-              let item = await libraryItem(now) else { return false }
-        playJellyfin(item, fromStart: true)
+        guard let channel = liveChannels.first(where: { $0.key == video.channelKey }), let now = channel.now,
+              let item = await libraryItem(now),
+              var file = try? await jellyfin.playable(item, fromStart: true) else { return false }
+        file.channelKey = channel.key
+        file.followsChannel = true
+        file.jellyfin = nil // watching a channel doesn't mark things watched
+        file.upNext = nil
+        file.upNextID = nil
+        playingVideo = file
         return true
     }
 
-    /// Your own channel, played from the file at the point the schedule has reached.
-    private func fromSchedule(_ channel: Channel) async -> PlayableVideo? {
-        let time = Date()
-        guard channel.fromLibrary,
-              let programme = channel.programmes.first(where: { ($0.start ?? .distantFuture) <= time && time < ($0.stop ?? .distantPast) }),
-              let start = programme.start, let item = await libraryItem(programme) else { return nil }
-        let offset = Date().timeIntervalSince(start)
-        // Past the end of the file: the channel is in a break between programmes.
-        guard offset < item.runtime - 30, var video = try? await jellyfin.playable(id: item.id, at: offset) else { return nil }
-        video.channelKey = channel.key
-        video.followsChannel = true
-        video.jellyfin = nil // watching a channel doesn't mark things watched
-        video.upNext = nil
-        video.upNextID = nil
-        return video
+    /// Back to the channel a Time Warp came from.
+    func jumpBack(_ video: PlayableVideo) {
+        if let channel = liveChannels.first(where: { $0.key == video.channelKey }) { watchLive(channel) }
     }
 
     func toggleRecording(_ video: PlayableVideo) {
@@ -699,17 +693,6 @@ final class AppModel {
     }
 
     func watchLive(_ channel: Channel) {
-        guard channel.fromLibrary, jellyfin.isConnected else { return watchStream(channel) }
-        guard tuningChannel == nil else { return }
-        tuningChannel = channel.name
-        Task {
-            let video = await fromSchedule(channel)
-            tuningChannel = nil
-            if let video { playingVideo = video } else { watchStream(channel) }
-        }
-    }
-
-    private func watchStream(_ channel: Channel) {
         if let url = channel.streamURL {
             let now = channel.now
             playingVideo = PlayableVideo(

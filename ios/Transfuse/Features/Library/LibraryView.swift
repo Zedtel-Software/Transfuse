@@ -23,6 +23,7 @@ struct LibraryView: View {
                             .padding(.top, 120)
                     }
                 }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 32)
             }
             .ignoresSafeArea(edges: .top)

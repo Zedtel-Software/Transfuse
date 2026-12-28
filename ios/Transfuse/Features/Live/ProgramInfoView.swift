@@ -43,6 +43,7 @@ struct ProgramInfoView: View {
                     .padding(.top, 20)
                 }
             }
+                .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 32)
         }
         .ignoresSafeArea(edges: .top)

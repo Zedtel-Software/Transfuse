@@ -77,6 +77,7 @@ struct PlayerView: View {
     var body: some View {
         screen
         .overlay(alignment: .bottomTrailing) { upNextOverlay }
+        .overlay(alignment: .topTrailing) { jumpBackButton }
         .task(id: [showsUpNextCard, isPlaying]) { await runCountdown() }
         .onChange(of: engine?.ended) { _, ended in if ended == true { finish() } }
     }
@@ -270,6 +271,17 @@ struct PlayerView: View {
         return duration - position <= 10
     }
 
+    @ViewBuilder private var jumpBackButton: some View {
+        if video.followsChannel {
+            Button { model.jumpBack(video) } label: {
+                Label("Jump Back to Live", systemImage: "arrow.uturn.backward")
+                    .font(.zed(13, .semibold)).padding(.horizontal, 6)
+            }
+            .buttonStyle(.glass)
+            .padding(.top, 64).padding(.trailing, 16)
+        }
+    }
+
     @ViewBuilder private var upNextOverlay: some View {
         if showsUpNextCard {
             UpNextCard(title: video.upNext ?? "Next episode", artwork: video.upNextArtwork, countdown: countdown,
@@ -297,8 +309,8 @@ struct PlayerView: View {
         if model.sleep.mode == .endOfEpisode {
             isPlaying = false
             model.sleep.expire()
-        } else if video.followsChannel, let channel = model.liveChannels.first(where: { $0.key == video.channelKey }) {
-            model.watchLive(channel)
+        } else if video.followsChannel {
+            model.jumpBack(video)
         } else if video.upNextID != nil {
             playNext()
         } else {
@@ -464,6 +476,7 @@ struct PlayerView: View {
                     if video.isLive { liveActions.padding(.top, 12) }
                     if !video.segments.isEmpty { autoSkipMenu.padding(.top, 12) }
                 }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 22)
                 .padding(.top, 24)
             }
@@ -840,7 +853,9 @@ struct PlayerView: View {
             Button { sheet = .sleep } label: { Label("Sleep Mode", systemImage: "moon.zzz") }
             Button { sheet = .subtitles } label: { Label("Audio & Subtitles", systemImage: "captions.bubble") }
             if video.isLive {
-                Button { position = 0 } label: { Label(video.liveSession == nil ? "Time Warp to Start" : "Time Warp to Tune-in", systemImage: "backward.end") }
+                Button {
+                    Task { if await !model.startOver(video) { position = 0 } }
+                } label: { Label("Time Warp to Start", systemImage: "backward.end") }
                 Button { model.toggleRecording(video) } label: { Label(model.isRecording(video) ? "Stop Recording" : "Record", systemImage: "record.circle") }
                     .disabled(!model.canRecord(video))
             } else if !video.chapters.isEmpty {

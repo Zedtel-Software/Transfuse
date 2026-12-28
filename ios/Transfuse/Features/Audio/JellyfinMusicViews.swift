@@ -169,6 +169,7 @@ struct JellyfinArtistView: View {
                     .padding(.top, 26)
                 }
             }
+                .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 32)
         }
         .ignoresSafeArea(edges: .top)
@@ -301,6 +302,7 @@ struct JellyfinPlaylistView: View {
                     .padding(.top, 22)
                 }
             }
+                .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20)
             .padding(.bottom, 32)
         }

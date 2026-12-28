@@ -71,6 +71,7 @@ struct JellyfinBrowseView: View {
                         .padding(.horizontal, 20)
                 }
             }
+                .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 8)
             .padding(.bottom, 32)
         }

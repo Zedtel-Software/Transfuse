@@ -335,6 +335,7 @@ struct OPDSBookSheet: View {
                         Text(entry.summary).font(.zed(14.5)).lineSpacing(4).foregroundStyle(Palette.textSecondary).textSelection(.enabled)
                     }
                 }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(22)
             }
             .background(Palette.background.ignoresSafeArea())

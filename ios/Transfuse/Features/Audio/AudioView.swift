@@ -43,6 +43,7 @@ struct AudioView: View {
                     case .radio: RadioSection()
                     }
                 }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 12)
             }
             .toolbar {

@@ -301,6 +301,7 @@ struct JellyfinSeriesView: View {
                 .padding(.top, 20)
                 .padding(.bottom, 32)
             }
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .ignoresSafeArea(edges: .top)
         .background(Palette.background.ignoresSafeArea())

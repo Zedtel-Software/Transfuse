@@ -58,6 +58,7 @@ struct ConflictSheet: View {
 
                     if live { manageStorage }
                 }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
             }
             .background(Palette.background.ignoresSafeArea())

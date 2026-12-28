@@ -35,6 +35,7 @@ struct BooksView: View {
 
                 LiveBooksShelf(shelf: shelf, showsCalibre: $showsCalibre).padding(.top, 26)
             }
+                .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 24)
             .padding(.vertical, 12)
         }

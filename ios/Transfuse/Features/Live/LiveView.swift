@@ -110,6 +110,9 @@ private struct LiveList: View {
                 }
                 .padding(.horizontal, 20)
             }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            // The screen's width, not the widest row loaded so far: that shifted the page about.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 32)
         }
     }
@@ -151,7 +154,7 @@ struct ChannelRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(channel.name).font(.zed(14, .semibold)).foregroundStyle(Palette.textPrimary)
-                    ChannelKindIcon(channel: channel).font(.system(size: 11)).foregroundStyle(Palette.textTertiary)
+                    ChannelKindIcon(channel: channel).foregroundStyle(Palette.textTertiary)
                 }
                 Text(channel.now?.title ?? "").font(.zed(13)).lineLimit(1).foregroundStyle(Palette.textPrimary.opacity(0.85))
                 ProgressTrack(value: channel.progress, height: 3).frame(maxWidth: 200).padding(.top, 5)
@@ -167,13 +170,35 @@ struct ChannelRow: View {
     }
 }
 
-/// Which kind of channel this is: one from your library, or somebody's stream.
+/// Which kind of channel this is: Diffuse's mark for one from your library, else an aerial.
 struct ChannelKindIcon: View {
     var channel: Channel
+    var size: CGFloat = 13
 
     var body: some View {
-        Image(systemName: channel.fromLibrary ? "internaldrive.fill" : "antenna.radiowaves.left.and.right")
-            .accessibilityLabel(channel.fromLibrary ? "From your library" : "Stream")
+        if channel.fromLibrary {
+            DiffuseMark().frame(width: size, height: size).accessibilityLabel("Diffuse channel")
+        } else {
+            Image(systemName: "antenna.radiowaves.left.and.right").font(.system(size: size * 0.8)).accessibilityLabel("Stream")
+        }
+    }
+}
+
+/// The Diffuse logo (its diffuse.svg, drawn on a 512 square), sharp at any size.
+struct DiffuseMark: View {
+    var body: some View {
+        Canvas { context, area in
+            let u = min(area.width, area.height) / 512
+            context.fill(Path(roundedRect: CGRect(x: 0, y: 0, width: 512 * u, height: 512 * u), cornerRadius: 104 * u),
+                         with: .color(Color(hex: 0x0C2B26)))
+            let center = CGPoint(x: 256 * u, y: 256 * u)
+            for start in [-68.0, 52, 172] {
+                var arc = Path()
+                arc.addArc(center: center, radius: 150 * u, startAngle: .degrees(start), endAngle: .degrees(start + 76), clockwise: false)
+                context.stroke(arc, with: .color(Color(hex: 0xFFFDF7)), style: StrokeStyle(lineWidth: 66 * u, lineCap: .round))
+            }
+            context.fill(Path(ellipseIn: CGRect(x: 204 * u, y: 204 * u, width: 104 * u, height: 104 * u)), with: .color(Color(hex: 0xE9AB35)))
+        }
     }
 }
 
@@ -220,6 +245,12 @@ private struct LiveGuideGrid: View {
     @State private var focused: String?
 
     private let channelColumn: CGFloat = 210
+    @State private var heroWidth: CGFloat = 0
+
+    /// Beside the text where there's room, smaller on a phone held sideways. 0: none.
+    private var previewWidth: CGFloat {
+        heroWidth < 600 ? 0 : min(max(heroWidth - 660, heroWidth * 0.36), 560)
+    }
 
     var body: some View {
         ScrollView {
@@ -232,6 +263,7 @@ private struct LiveGuideGrid: View {
                     guideRow(channel)
                 }
             }
+                .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 24)
         }
         .ignoresSafeArea(edges: .top)
@@ -269,18 +301,14 @@ private struct LiveGuideGrid: View {
                 }
             }
             .padding(.horizontal, 20)
-            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: previewWidth > 0 ? min(640, heroWidth - previewWidth - 24) : 640, alignment: .leading)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { heroWidth = $0 }
         .overlay(alignment: .trailing) {
-            // Only where there's room for it beside the text.
-            GeometryReader { geo in
-                let width = min(geo.size.width - 660, 560)
-                if width >= 260 {
-                    GuidePreview(channel: channel)
-                        .frame(width: width, height: width * 9 / 16)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                        .padding(.trailing, 24)
-                }
+            if previewWidth > 0 {
+                GuidePreview(channel: channel)
+                    .frame(width: previewWidth, height: previewWidth * 9 / 16)
+                    .padding(.trailing, 24)
             }
         }
     }

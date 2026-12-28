@@ -172,7 +172,7 @@ struct PlayableVideo: Identifiable, Hashable {
     var liveSession: ServerLiveSession? = nil
     /// `Channel.key` of the live channel playing, for channel up and down.
     var channelKey: String? = nil
-    /// One of your channels played from the library file: when it ends, the channel carries on.
+    /// Time Warped from a channel into the library file: there's a way back, taken at the end too.
     var followsChannel = false
     /// From Jellyfin: the player reports start, progress and stop so Continue Watching stays current.
     var jellyfin: JellyfinStream? = nil
