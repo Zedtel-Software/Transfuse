@@ -36,18 +36,13 @@ struct TransfuseApp: App {
                     if phase == .active {
                         Task { await model.jellyfin.refresh() }
                         Task { await model.pinepods.sync(model.podcasts) }
-                        Task { await model.resolveSources() }
                     }
                 }
                 .task(id: model.jellyfin.baseURL) { await model.jellyfin.refresh() }
                 .task {
                     for await expensive in NetworkPath.expensiveUpdates() { model.jellyfin.onExpensiveNetwork = expensive }
                 }
-                .task { model.watchSleepTimer() }
-                .task(id: model.server.isConnected) { await model.resolveSources() }
-                .onChange(of: model.audio.isPlaying) { _, playing in
-                    if model.playingVideo == nil { model.sleep.setPlaying(playing) }
-                }
+                .modifier(SleepAndSources(model: model))
                 .task(id: model.calibre.baseURL) { await model.calibre.refresh() }
                 .task { await model.push.resume() }
                 .task(id: PushSync(token: model.push.deviceToken, on: model.push.isOn, events: model.push.chosenEvents,
@@ -73,4 +68,22 @@ private struct PushSync: Equatable {
     var events: Set<String>
     var profile: String
     var connected: Bool
+}
+
+/// The sleep timer and the shared sources, kept out of the long chain above.
+private struct SleepAndSources: ViewModifier {
+    let model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
+
+    func body(content: Content) -> some View {
+        content
+            .task { model.watchSleepTimer() }
+            .task(id: model.server.isConnected) { await model.resolveSources() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { await model.resolveSources() } }
+            }
+            .onChange(of: model.audio.isPlaying) { _, playing in
+                if model.playingVideo == nil { model.sleep.setPlaying(playing) }
+            }
+    }
 }

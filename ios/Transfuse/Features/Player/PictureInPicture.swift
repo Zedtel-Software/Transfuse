@@ -28,8 +28,9 @@ final class PictureInPicture {
 }
 
 /// The system pauses on the way back unless the app says it has taken the picture over.
-private final class PictureInPictureDelegate: NSObject, AVPictureInPictureControllerDelegate {
-    var restored: (@MainActor () -> Void)?
+@MainActor
+private final class PictureInPictureDelegate: NSObject, @preconcurrency AVPictureInPictureControllerDelegate {
+    var restored: (() -> Void)?
     private var restoring = false
 
     func pictureInPictureController(_ controller: AVPictureInPictureController,

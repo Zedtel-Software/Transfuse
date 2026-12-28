@@ -81,7 +81,8 @@ struct PlayerView: View {
         .onChange(of: engine?.ended) { _, ended in if ended == true { finish() } }
     }
 
-    private var screen: some View {
+    // In steps: one long chain of modifiers is too much for the compiler to type-check.
+    private var framed: some View {
         Group {
             if theme.isRetro && video.isLive {
                 RetroLivePlayer(video: video, position: $position, isPlaying: $isPlaying, shown: $showsChrome,
@@ -105,7 +106,12 @@ struct PlayerView: View {
             case .chapters: ChaptersSheet(chapters: video.chapters, duration: duration) { position = $0 }
             }
         }
+    }
+
+    private var opened: some View {
+        framed
         .onAppear {
+            pip.restored = { if isPlaying { engine?.play(rate: speed) } }
             guard engine == nil, let url = video.url else { return }
             let engine = PlaybackEngine(url: url, start: video.position)
             if let jellyfin { engine.subtitleOnLoad = Self.subtitleWish(for: jellyfin) }
@@ -116,6 +122,11 @@ struct PlayerView: View {
             }
         }
         .onDisappear {
+            // Unless another episode or channel has already taken over.
+            if model.playingVideo == nil {
+                UIApplication.shared.isIdleTimerDisabled = false
+                model.sleep.setPlaying(model.audio.isPlaying)
+            }
             scrobble(.stop)
             engine?.stop()
             if let session = video.liveSession { Task { await model.server.leave(session) } }
@@ -124,6 +135,10 @@ struct PlayerView: View {
                 Task { await model.jellyfin.reportStopped(stream, position: stoppedAt) }
             }
         }
+    }
+
+    private var reporting: some View {
+        opened
         .task(id: jellyfin?.url) {
             // Jellyfin: report playback so Continue Watching and other devices stay current.
             guard let stream = jellyfin else { return }
@@ -147,6 +162,10 @@ struct PlayerView: View {
                 } catch {}
             }
         }
+    }
+
+    private var following: some View {
+        reporting
         .onChange(of: engine?.duration) { _, edge in
             // Live: the end of what the server has buffered is the live edge (Time Warp's range).
             if video.isLive, let edge, edge > 0 { liveEdge = max(edge, position) }
@@ -168,18 +187,13 @@ struct PlayerView: View {
             // Scrubbing, ±10 s, chapters and Smart Skip all move `position`; follow them.
             if let engine, abs(new - engine.currentTime) > 1.5 { engine.seek(to: new) }
         }
+    }
+
+    private var screen: some View {
+        following
         .onChange(of: isPlaying, initial: true) { _, playing in
             UIApplication.shared.isIdleTimerDisabled = playing
             model.sleep.setPlaying(playing)
-        }
-        .onDisappear {
-            // Another episode or channel may already have taken over.
-            guard model.playingVideo == nil else { return }
-            UIApplication.shared.isIdleTimerDisabled = false
-            model.sleep.setPlaying(model.audio.isPlaying)
-        }
-        .onAppear {
-            pip.restored = { if isPlaying { engine?.play(rate: speed) } }
         }
         .onChange(of: isPlaying) { _, playing in
             if playing { engine?.play(rate: speed) } else { engine?.pause() }
