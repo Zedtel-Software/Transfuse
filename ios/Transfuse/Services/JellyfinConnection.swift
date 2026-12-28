@@ -179,6 +179,27 @@ final class JellyfinConnection {
         Keychain.save(auth.accessToken, account: Self.account(url))
     }
 
+    // MARK: Sharing with your other devices
+
+    var shared: SharedSources.Jellyfin? {
+        guard let baseURL, let token, let userID else { return nil }
+        return .init(url: baseURL.absoluteString, user: userName ?? "", userID: userID, token: token)
+    }
+
+    func adopt(_ saved: SharedSources.Jellyfin) async {
+        guard shared != saved, let url = URL(string: saved.url) else { return }
+        baseURL = url
+        token = saved.token
+        userID = saved.userID
+        userName = saved.user
+        defaults.set(saved.url, forKey: Key.url)
+        defaults.set(saved.user, forKey: Key.user)
+        defaults.set(saved.userID, forKey: Key.userID)
+        Keychain.save(saved.token, account: Self.account(url))
+        state = .connecting
+        await refresh()
+    }
+
     // MARK: My List & watched
 
     func isFavorite(_ item: JellyfinItem) -> Bool {

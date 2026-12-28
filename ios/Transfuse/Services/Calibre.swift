@@ -187,6 +187,11 @@ final class CalibreConnection {
         }
     }
 
+    var shared: SharedSources.Calibre? {
+        guard let baseURL else { return nil }
+        return .init(url: baseURL.absoluteString, user: username ?? "", password: Keychain.read(account: Self.account(baseURL)) ?? "")
+    }
+
     func disconnect() {
         if let baseURL { Keychain.delete(account: Self.account(baseURL)) }
         defaults.removeObject(forKey: Key.url)

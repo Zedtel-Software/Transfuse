@@ -59,6 +59,8 @@ struct MultiviewView: View {
         .background(Color.black.ignoresSafeArea())
         .environment(\.colorScheme, .dark)
         .statusBarHidden(true)
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .alert("Multiview", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

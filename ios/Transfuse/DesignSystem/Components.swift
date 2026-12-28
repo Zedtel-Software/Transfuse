@@ -294,7 +294,8 @@ struct Rail<Item: Identifiable, Cell: View, Accessory: View>: View {
             }
             .padding(.horizontal, 20)
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: spacing) {
+                // Not lazy: a row whose height changes as cards load can set the whole page bouncing.
+                HStack(alignment: .top, spacing: spacing) {
                     ForEach(items) { cell($0) }
                 }
                 .padding(.horizontal, 20)

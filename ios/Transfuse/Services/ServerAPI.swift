@@ -514,6 +514,23 @@ struct TransfuseAPI: Sendable {
         return reply.hits
     }
 
+    func sources() async throws -> SharedSources {
+        // Plain decoding: these are the app's own keys, sent back as they were saved.
+        try JSONDecoder().decode(SharedSources.self, from: await send(request("GET", "/sources")))
+    }
+
+    func saveSources(_ sources: SharedSources) async throws {
+        _ = try await send(request("PUT", "/sources", body: try JSONEncoder().encode(sources)))
+    }
+
+    func profiles() async throws -> [Profile] {
+        try JSONDecoder().decode([Profile].self, from: await send(request("GET", "/profiles")))
+    }
+
+    func saveProfiles(_ profiles: [Profile]) async throws {
+        _ = try await send(request("PUT", "/profiles", body: try JSONEncoder().encode(profiles)))
+    }
+
     /// The stations Diffuse provides; none when it has no provider set up.
     func radioStations() async throws -> [ServerStation] {
         struct Reply: Decodable { var stations: [ServerStation] }

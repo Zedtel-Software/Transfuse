@@ -57,15 +57,132 @@ final class AppModel {
 
     /// Sleep Mode for audio: pauses when the timer runs out, or stops at the end of the current
     /// episode or song (whatever the speed). Restarted whenever the timer changes.
-    func enforceSleepTimer() async {
+    /// Saves what's connected on this device to Diffuse.
+    func saveSourcesToDiffuse() async throws {
+        var all = SharedSources()
+        all.jellyfin = jellyfin.shared
+        all.calibre = calibre.shared
+        all.pinepods = pinepods.shared
+        all.iptv = sharedIPTV
+        all.radio = radio.stations
+        try await server.saveSources(all)
+    }
+
+    var sourcePreference = SourcePreference(rawValue: UserDefaults.standard.string(forKey: "sourcePreference") ?? "") ?? .mine {
+        didSet { UserDefaults.standard.set(sourcePreference.rawValue, forKey: "sourcePreference") }
+    }
+
+    /// Connects each kind of source to yours or Diffuse's, following `sourcePreference`. Both
+    /// are remembered on this device, so either can take over when the other is down.
+    func resolveSources() async {
+        await syncProfiles()
+        guard !resolvingSources, playingVideo == nil, server.baseURL != nil else { return }
+        resolvingSources = true
+        defer { resolvingSources = false }
+        let last = Self.stored("diffuseSources")
+        var own = Self.stored("ownSources")
+        // Whatever is connected and didn't come from Diffuse is yours.
+        func mine<T: Equatable>(_ current: T?, _ theirs: T?, _ kept: T?) -> T? {
+            current == nil ? nil : current == theirs ? kept : current
+        }
+        own.jellyfin = mine(jellyfin.shared, last.jellyfin, own.jellyfin)
+        own.calibre = mine(calibre.shared, last.calibre, own.calibre)
+        own.pinepods = mine(pinepods.shared, last.pinepods, own.pinepods)
+        own.iptv = mine(sharedIPTV, last.iptv, own.iptv)
+        Self.store(own, "ownSources")
+        guard sourcePreference != .off else { return await apply(own) }
+
+        let fresh = try? await server.sources()
+        let theirs = fresh ?? last
+        if let fresh { Self.store(fresh, "diffuseSources") }
+        let preference = sourcePreference, diffuseUp = fresh != nil
+        func choose<T>(_ own: T?, _ theirs: T?, _ address: (T) -> String) async -> T? {
+            var up = true
+            if preference == .mine, theirs != nil, let own { up = await Self.answers(address(own)) }
+            return preference.pick(own: own, theirs: theirs, ownUp: up, diffuseUp: diffuseUp)
+        }
+        var chosen = SharedSources()
+        chosen.jellyfin = await choose(own.jellyfin, theirs.jellyfin) { $0.url }
+        chosen.calibre = await choose(own.calibre, theirs.calibre) { $0.url }
+        chosen.pinepods = await choose(own.pinepods, theirs.pinepods) { $0.url }
+        chosen.iptv = await choose(own.iptv, theirs.iptv) { $0.playlist }
+        await apply(chosen)
+        for station in theirs.radio ?? [] {
+            radio.keep(name: station.name, genre: station.genre, url: station.streamURL, kind: station.kind)
+        }
+    }
+
+    @ObservationIgnored private var resolvingSources = false
+
+    private var sharedIPTV: SharedSources.IPTV? {
+        iptv.isConfigured ? .init(playlist: iptv.playlistAddress, guide: iptv.guideAddress) : nil
+    }
+
+    private func apply(_ chosen: SharedSources) async {
+        if let source = chosen.jellyfin { await jellyfin.adopt(source) }
+        if let source = chosen.calibre, calibre.shared != source {
+            try? await calibre.connect(to: source.url, username: source.user, password: source.password)
+        }
+        if let source = chosen.pinepods, pinepods.shared != source {
+            await pinepods.connect(address: source.url, key: source.key, library: podcasts)
+        }
+        if let source = chosen.iptv, sharedIPTV != source { await iptv.configure(playlist: source.playlist, guide: source.guide) }
+    }
+
+    /// Any reply at all counts: only a server that's gone or unreachable doesn't.
+    private nonisolated static func answers(_ address: String) async -> Bool {
+        guard let url = URL(string: address) else { return false }
+        var request = URLRequest(url: url, timeoutInterval: 5)
+        request.httpMethod = "HEAD"
+        return (try? await URLSession.shared.data(for: request)) != nil
+    }
+
+    // Sign-ins and keys, so the Keychain.
+    private static func stored(_ name: String) -> SharedSources {
+        Keychain.read(account: name).flatMap { try? JSONDecoder().decode(SharedSources.self, from: Data($0.utf8)) } ?? SharedSources()
+    }
+
+    private static func store(_ sources: SharedSources, _ name: String) {
+        guard let data = try? JSONEncoder().encode(sources) else { return }
+        Keychain.save(String(decoding: data, as: UTF8.self), account: name)
+    }
+
+    /// Pull to refresh: ask every connected source again.
+    func refreshSources() async {
+        await resolveSources()
+        await jellyfin.refresh()
+        await iptv.refresh()
+        await calibre.refresh()
+        await pinepods.sync(podcasts)
+        await server.refresh()
+    }
+
+    func watchSleepTimer() {
+        sleep.onChange = { [weak self] in
+            guard let self else { return }
+            sleepWait?.cancel()
+            sleepWait = Task { await self.enforceSleepTimer() }
+        }
+    }
+
+    @ObservationIgnored private var sleepWait: Task<Void, Never>?
+
+    private func enforceSleepTimer() async {
         // With video open, "end of episode" is the video's: the player handles it.
-        if sleep.mode == .endOfEpisode && playingVideo != nil { return }
+        // A live broadcast never ends by itself, so there the timer does the stopping.
+        if sleep.mode == .endOfEpisode, let playingVideo, !playingVideo.isLive { return }
         let endOfEpisode = sleep.mode == .endOfEpisode && audio.hasQueue
         audio.stopsAfterCurrent = endOfEpisode
         guard let endsAt = sleep.endsAt, !endOfEpisode else { return }
         let wait = endsAt.timeIntervalSinceNow
+        // Setting the timer is the last thing you're known to have done.
+        let mark = audio.position
+        let track = audio.current?.id
         if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
         guard !Task.isCancelled, sleep.endsAt == endsAt else { return }
+        if sleep.dontRememberProgress, playingVideo == nil, audio.isPlaying, !audio.isLive, audio.current?.id == track {
+            audio.seek(to: mark)
+        }
         audio.pause()
         sleep.expire()
     }
@@ -313,7 +430,10 @@ final class AppModel {
     // MARK: Profiles
 
     var profiles: [Profile] = AppModel.savedProfiles() {
-        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(profiles), forKey: "profiles") }
+        didSet {
+            UserDefaults.standard.set(try? JSONEncoder().encode(profiles), forKey: "profiles")
+            if profiles != oldValue { Task { await syncProfiles() } }
+        }
     }
     /// Shown on launch and from Settings › Switch Profile.
     var showsProfilePicker = AppModel.savedProfiles().count > 1
@@ -352,6 +472,29 @@ final class AppModel {
     private func syncServerProfile() {
         server.profile = activeProfile.serverName ?? profileName
         if isKidsMode { server.showsEveryone = false }
+    }
+
+    @ObservationIgnored private var syncingProfiles = false
+
+    /// Keeps the profiles the same on every device that uses this Diffuse.
+    func syncProfiles() async {
+        guard !syncingProfiles, sourcePreference != .off, let address = server.baseURL?.absoluteString else { return }
+        syncingProfiles = true
+        defer { syncingProfiles = false }
+        let key = "syncedProfiles:" + address
+        let last = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Profile].self, from: $0) }
+        // Down, open or an older Diffuse: keep what's here and try again later.
+        guard let remote = try? await server.profiles() else { return }
+        let merged = ProfileSync.merge(local: profiles, remote: remote, last: last)
+        if merged != remote, (try? await server.saveProfiles(merged)) == nil { return }
+        UserDefaults.standard.set(try? JSONEncoder().encode(merged), forKey: key)
+        if merged != profiles {
+            profiles = merged
+            if !merged.contains(where: { $0.name == profileName }) {
+                profileName = merged[0].name
+                showsProfilePicker = merged.count > 1
+            }
+        }
     }
 
     /// Renames a profile or changes its picture. False when another profile has the name.
@@ -515,7 +658,23 @@ final class SleepTimer {
     }
 
     private(set) var mode: Mode?
-    private(set) var endsAt: Date?
+    private(set) var endsAt: Date? { didSet { if endsAt != oldValue { onChange?() } } }
+    /// Time left while playback is paused.
+    private(set) var held: TimeInterval?
+    @ObservationIgnored private var playing = true
+    /// Restarts whatever is waiting for the timer.
+    @ObservationIgnored var onChange: (() -> Void)?
+
+    func setPlaying(_ now: Bool) {
+        playing = now
+        if now, let held {
+            self.held = nil
+            endsAt = Date().addingTimeInterval(held)
+        } else if !now, let endsAt {
+            held = max(0, endsAt.timeIntervalSinceNow)
+            self.endsAt = nil
+        }
+    }
     /// Goes up each time a timer runs out; the video player pauses when it does.
     private(set) var expirations = 0
     var dontRememberProgress = true
@@ -528,6 +687,9 @@ final class SleepTimer {
         case .minutes(let minutes): endsAt = Date().addingTimeInterval(TimeInterval(minutes * 60))
         case .endOfEpisode: endsAt = Date().addingTimeInterval(episodeRemaining)
         }
+        held = nil
+        if !playing { setPlaying(false) }
+        onChange?()
     }
 
     func expire() {
@@ -537,10 +699,13 @@ final class SleepTimer {
 
     func cancel() {
         mode = nil
+        held = nil
         endsAt = nil
+        onChange?()
     }
 
     func remaining(at date: Date) -> TimeInterval {
+        if let held { return held }
         guard let endsAt else { return 0 }
         return max(0, endsAt.timeIntervalSince(date))
     }

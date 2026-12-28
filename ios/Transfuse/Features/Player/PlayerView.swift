@@ -97,7 +97,7 @@ struct PlayerView: View {
         .statusBarHidden(true)
         .sheet(item: $sheet) { sheet in
             switch sheet {
-            case .sleep: SleepModeSheet(episodeRemaining: duration - position)
+            case .sleep: SleepModeSheet(episodeRemaining: untilEnd)
             case .subtitles:
                 SubtitlesSheet(title: video.title, engine: engine, jellyfin: jellyfin, switching: switchingTracks,
                                onAudio: chooseAudio, onSubtitle: chooseSubtitle, identity: video.identity, external: $external)
@@ -157,9 +157,29 @@ struct PlayerView: View {
             if video.isLive { liveEdge = max(liveEdge, time) }
             if let segment = currentSegment, model.autoSkip.contains(segment.kind) { skip(segment) }
         }
+        .onChange(of: model.sleep.endsAt) { _, endsAt in
+            if endsAt != nil { activePosition = position }
+        }
+        .onChange(of: showsChrome) { _, shown in if shown { activePosition = position } }  // a tap, not the fade
+        .onChange(of: model.sleep.expirations) {
+            if model.sleep.dontRememberProgress, !video.isLive, let activePosition { position = activePosition }
+        }
         .onChange(of: position) { _, new in
             // Scrubbing, ±10 s, chapters and Smart Skip all move `position`; follow them.
             if let engine, abs(new - engine.currentTime) > 1.5 { engine.seek(to: new) }
+        }
+        .onChange(of: isPlaying, initial: true) { _, playing in
+            UIApplication.shared.isIdleTimerDisabled = playing
+            model.sleep.setPlaying(playing)
+        }
+        .onDisappear {
+            // Another episode or channel may already have taken over.
+            guard model.playingVideo == nil else { return }
+            UIApplication.shared.isIdleTimerDisabled = false
+            model.sleep.setPlaying(model.audio.isPlaying)
+        }
+        .onAppear {
+            pip.restored = { if isPlaying { engine?.play(rate: speed) } }
         }
         .onChange(of: isPlaying) { _, playing in
             if playing { engine?.play(rate: speed) } else { engine?.pause() }
@@ -215,6 +235,14 @@ struct PlayerView: View {
     // MARK: Up Next (Jellyfin episodes)
 
     @State private var startedNext = false
+    /// Seconds left in what's on: the file, or the live programme.
+    private var untilEnd: TimeInterval {
+        guard video.isLive else { return duration - position }
+        let stop = model.liveChannels.first { $0.key == video.channelKey }?.now?.stop
+        return max(60, stop?.timeIntervalSinceNow ?? 3600)
+    }
+    /// Where you were when you last touched the player or set the sleep timer.
+    @State private var activePosition: TimeInterval?
 
     @State private var keptWatching = false
     @State private var countdown = 10
@@ -222,7 +250,7 @@ struct PlayerView: View {
     /// Over the closing credits (or the last 30 seconds) of an episode with a next one.
     private var showsUpNextCard: Bool {
         guard video.upNextID != nil, !keptWatching, duration > 60, position > 1 else { return false }
-        return duration - position <= 30 || currentSegment?.kind == .outro
+        return duration - position <= 10
     }
 
     @ViewBuilder private var upNextOverlay: some View {
@@ -399,7 +427,7 @@ struct PlayerView: View {
 
                     HStack(spacing: 40) {
                         leadingTransport(large: false)
-                        playPauseButton(size: 70)
+                        playPauseButton(size: 52)
                         trailingTransport(large: false)
                     }
                     .frame(maxWidth: .infinity)
@@ -439,7 +467,7 @@ struct PlayerView: View {
                         if isWarping { warpPill(compact: false) }
                         HStack(spacing: 56) {
                             leadingTransport(large: true)
-                            playPauseButton(size: 88)
+                            playPauseButton(size: 56)
                             trailingTransport(large: true)
                         }
                     }
@@ -715,8 +743,6 @@ struct PlayerView: View {
     @ViewBuilder private func leadingTransport(large: Bool) -> some View {
         if video.isLive {
             transportCaption(systemImage: "backward.end.fill", caption: "Start over", large: large) { position = 0 }
-        } else {
-            seekButton(forward: false, large: large)
         }
     }
 
@@ -725,8 +751,6 @@ struct PlayerView: View {
             transportCaption(systemImage: "forward.end.fill", caption: "Jump to live", large: large) { position = liveEdge }
                 .opacity(isWarping ? 1 : 0.4)
                 .disabled(!isWarping)
-        } else {
-            seekButton(forward: true, large: large)
         }
     }
 
@@ -751,22 +775,10 @@ struct PlayerView: View {
                 .foregroundStyle(.white)
                 .frame(width: size, height: size)
                 .contentShape(Circle())
-                .glassEffect(.regular.interactive(), in: .circle)
+                .background(.ultraThinMaterial, in: Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(isPlaying ? "Pause" : "Play")
-    }
-
-    private func seekButton(forward: Bool, large: Bool) -> some View {
-        Button {
-            position = min(max(position + (forward ? 10 : -10), 0), duration)
-        } label: {
-            Image(systemName: forward ? "goforward.10" : "gobackward.10")
-                .font(.system(size: large ? 38 : 28, weight: .regular))
-                .foregroundStyle(.white)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(forward ? "Skip forward 10 seconds" : "Skip back 10 seconds")
     }
 
     private func pill<Content: View>(@ViewBuilder _ label: () -> Content) -> some View {

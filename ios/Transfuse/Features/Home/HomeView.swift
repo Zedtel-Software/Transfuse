@@ -40,9 +40,13 @@ struct HomeView: View {
                     }
                 }
                 .padding(.bottom, 32)
+                .containerRelativeFrame(.horizontal)
             }
             .ignoresSafeArea(edges: .top)
             .navigationDestination(for: AudioRoute.self) { AudioDestination(route: $0) }
+            // Progress from your other devices: each time you come to Home, or pull down.
+            .task { await model.jellyfin.refresh() }
+            .refreshable { await model.refreshSources() }
             .tabChrome()
         }
     }
@@ -107,6 +111,13 @@ struct HeroBackdrop<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .overlay(alignment: .bottomLeading) { layers }
+    }
+
+    private var layers: some View {
         ZStack(alignment: .bottomLeading) {
             LinearGradient(colors: [Palette.heroTop, Palette.heroBottom], startPoint: .topLeading, endPoint: .bottomTrailing)
                 .overlay { Stripes(spacing: 18) }
@@ -127,8 +138,6 @@ struct HeroBackdrop<Content: View>: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 4)
         }
-        .frame(height: height)
-        .frame(maxWidth: .infinity)
     }
 }
 

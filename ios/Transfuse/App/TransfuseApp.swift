@@ -36,13 +36,18 @@ struct TransfuseApp: App {
                     if phase == .active {
                         Task { await model.jellyfin.refresh() }
                         Task { await model.pinepods.sync(model.podcasts) }
+                        Task { await model.resolveSources() }
                     }
                 }
                 .task(id: model.jellyfin.baseURL) { await model.jellyfin.refresh() }
                 .task {
                     for await expensive in NetworkPath.expensiveUpdates() { model.jellyfin.onExpensiveNetwork = expensive }
                 }
-                .task(id: model.sleep.endsAt) { await model.enforceSleepTimer() }
+                .task { model.watchSleepTimer() }
+                .task(id: model.server.isConnected) { await model.resolveSources() }
+                .onChange(of: model.audio.isPlaying) { _, playing in
+                    if model.playingVideo == nil { model.sleep.setPlaying(playing) }
+                }
                 .task(id: model.calibre.baseURL) { await model.calibre.refresh() }
                 .task { await model.push.resume() }
                 .task(id: PushSync(token: model.push.deviceToken, on: model.push.isOn, events: model.push.chosenEvents,

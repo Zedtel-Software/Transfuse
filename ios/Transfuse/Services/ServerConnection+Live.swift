@@ -23,6 +23,26 @@ extension ServerConnection {
         return (try? await api.quotes(term)) ?? []
     }
 
+    func sources() async throws -> SharedSources {
+        guard let api else { throw ServerError(status: 0, message: "Connect Diffuse first.") }
+        return try await api.sources()
+    }
+
+    func saveSources(_ sources: SharedSources) async throws {
+        guard let api else { throw ServerError(status: 0, message: "Connect Diffuse first.") }
+        try await api.saveSources(sources)
+    }
+
+    func profiles() async throws -> [Profile] {
+        guard let api else { throw ServerError(status: 0, message: "Connect Diffuse first.") }
+        return try await api.profiles()
+    }
+
+    func saveProfiles(_ profiles: [Profile]) async throws {
+        guard let api else { throw ServerError(status: 0, message: "Connect Diffuse first.") }
+        try await api.saveProfiles(profiles)
+    }
+
     func radioStations() async -> [ServerStation] {
         guard let api else { return [] }
         return (try? await api.radioStations()) ?? []

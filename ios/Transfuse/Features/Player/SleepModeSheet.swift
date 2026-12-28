@@ -5,11 +5,20 @@ struct SleepModeSheet: View {
     var episodeRemaining: TimeInterval
 
     @Environment(AppModel.self) private var model
+    @State private var choosing = false
+    @AppStorage("sleepCustomMinutes") private var custom = 90
+
+    /// A length that isn't one of the presets is running.
+    private var customRunning: Bool {
+        if case .minutes(let minutes)? = model.sleep.mode { return !Presets.sleepOptions.contains { $0.minutes == minutes } }
+        return false
+    }
 
     var body: some View {
         let sleep = model.sleep
         @Bindable var bindableSleep = sleep
 
+        ScrollView {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 13) {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -71,6 +80,34 @@ struct SleepModeSheet: View {
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(sleep.mode == mode ? .isSelected : [])
                 }
+                Button { withAnimation(.snappy) { choosing.toggle() } } label: {
+                    HStack {
+                        Text("Custom time").font(.zed(15, .medium))
+                        Spacer()
+                        Text(length(custom)).font(.zed(13)).foregroundStyle(.secondary)
+                        Image(systemName: customRunning ? "checkmark" : choosing ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 11, weight: .bold))
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 48)
+                    .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.white.opacity(0.08), lineWidth: 1))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if choosing {
+                    Picker("Minutes", selection: $custom) {
+                        ForEach(1...480, id: \.self) { Text(length($0)).tag($0) }
+                    }
+                    .pickerStyle(.wheel)
+                    .frame(height: 140)
+                    Button("Start \(length(custom)) timer") {
+                        sleep.start(.minutes(custom), episodeRemaining: episodeRemaining)
+                        choosing = false
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(Palette.Zedtel.teal)
+                }
             }
             .padding(.bottom, 22)
 
@@ -91,8 +128,14 @@ struct SleepModeSheet: View {
         .padding(.horizontal, 22)
         .padding(.top, 28)
         .padding(.bottom, 12)
+        }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .environment(\.colorScheme, .dark)
+    }
+
+    private func length(_ minutes: Int) -> String {
+        let h = minutes / 60, m = minutes % 60
+        return h == 0 ? "\(m) min" : m == 0 ? "\(h) h" : "\(h) h \(m) min"
     }
 }

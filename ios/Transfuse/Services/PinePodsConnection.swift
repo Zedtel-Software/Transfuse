@@ -34,6 +34,11 @@ final class PinePodsConnection {
         await sync(library)
     }
 
+    var shared: SharedSources.PinePods? {
+        guard !address.isEmpty, let key = Keychain.read(account: Self.account) else { return nil }
+        return .init(url: address, key: key)
+    }
+
     func disconnect(_ library: PodcastLibrary) {
         library.releaseManaged()
         Keychain.delete(account: Self.account)

@@ -58,6 +58,39 @@ struct SourcesView: View {
         }
     }
 
+    @State private var sharing = ""
+
+    private var diffuseSharing: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Eyebrow(text: "Your devices, through Diffuse")
+            HStack(spacing: 10) {
+                Button("Save mine to Diffuse") {
+                    share("Saved. Other devices get these when they connect.") { try await model.saveSourcesToDiffuse() }
+                }
+                Button("Check now") {
+                    share("Checked.") { await model.resolveSources() }
+                }
+            }
+            .buttonStyle(.glass)
+            Picker("Order", selection: Binding(get: { model.sourcePreference }, set: { preference in
+                model.sourcePreference = preference
+                share("Using: " + preference.label.lowercased() + ".") { await model.resolveSources() }
+            })) {
+                ForEach(SourcePreference.allCases, id: \.self) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.menu)
+            Text(sharing.isEmpty ? "Includes sign-ins and keys, kept on your Diffuse server behind its password." : sharing)
+                .font(.zCaption).foregroundStyle(Palette.textTertiary)
+        }
+    }
+
+    private func share(_ done: String, _ work: @escaping () async throws -> Void) {
+        sharing = "Working…"
+        Task {
+            do { try await work(); sharing = done } catch { sharing = error.localizedDescription }
+        }
+    }
+
     private var content: some View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -70,6 +103,8 @@ struct SourcesView: View {
                         }
                     }
                     .padding(.bottom, 6)
+
+                    if model.server.baseURL != nil { diffuseSharing }
 
                     ForEach(groups.indices, id: \.self) { g in
                         VStack(alignment: .leading, spacing: 9) {
