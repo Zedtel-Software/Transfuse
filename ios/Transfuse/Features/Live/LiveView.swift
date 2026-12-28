@@ -25,6 +25,7 @@ struct LiveView: View {
             }
             .tabChrome()
             .liveDestinations()
+            .task { await model.keepChannelsWarm() }
         }
     }
 }
@@ -414,7 +415,8 @@ struct GuidePreview: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Preview of \(channel.name), watch live")
-        .onAppear { visible = true }
+        .onAppear { visible = true; model.highlightedChannel = channel.key }
+        .onChange(of: channel.key) { _, key in model.highlightedChannel = key }
         .onDisappear { visible = false }
         .task(id: wanted) {
             stop()

@@ -590,6 +590,9 @@ final class AppModel {
         return films.first { same($0.name, programme.title) }
     }
 
+    /// The channel the guide is showing, for warming its neighbours.
+    var highlightedChannel: String?
+
     /// Time Warp to the programme's start. A live stream can't go back past what was kept, so
     /// this plays it from your library, remembering the channel; false when it isn't there.
     func startOver(_ video: PlayableVideo) async -> Bool {

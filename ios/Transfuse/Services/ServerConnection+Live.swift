@@ -54,6 +54,13 @@ extension ServerConnection {
         return try await api.setTimeWarp(channelID: channelID, minutes: minutes)
     }
 
+    /// Has a channel start, then lets it go: the tuner is held for a moment only.
+    func warm(_ channel: Channel) async {
+        guard let api, let id = channel.serverID, let session = try? await api.watchLive(channelID: id, direct: true) else { return }
+        _ = try? await URLSession.shared.data(from: api.livePlaylistURL(for: session))
+        try? await api.leaveLive(session)
+    }
+
     func radioStations() async -> [ServerStation] {
         guard let api else { return [] }
         return (try? await api.radioStations()) ?? []

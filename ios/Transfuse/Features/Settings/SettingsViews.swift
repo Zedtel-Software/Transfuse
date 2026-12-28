@@ -12,6 +12,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
 
     @AppStorage("timeWarp") private var timeWarp = false
+    @AppStorage("prewarm") private var prewarm = true
     @AppStorage("timeWarpMinutes") private var timeWarpMinutes = 60
 
     var body: some View {
@@ -46,6 +47,10 @@ struct SettingsView: View {
                         Text("Intro · Ads · Outro").tag(2)
                     } label: {
                         Label("Smart Skip", systemImage: "forward.fill")
+                    }
+                    Toggle(isOn: $prewarm) {
+                        Label("Warm up channels", systemImage: "flame")
+                        Text("Starts your favourites and nearby channels early, so they tune instantly. Makes your server work harder while Live TV is open.")
                     }
                     Toggle(isOn: $timeWarp) {
                         Label("Time Warp on live TV", systemImage: "gobackward")
