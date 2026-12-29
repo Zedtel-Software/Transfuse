@@ -45,7 +45,7 @@ struct TransfuseApp: App {
                 .task(id: model.audio.currentPodcast?.id) {
                     guard let episode = model.audio.currentPodcast else { return }
                     let found = await model.pinepods.segments(for: episode)
-                    if model.audio.currentPodcast?.id == episode.id { model.audio.segments = found }
+                    if model.audio.currentPodcast?.id == episode.id { model.audio.found = found }
                 }
                 // Progress made on other devices shows up when you come back to the app.
                 .onChange(of: scenePhase) { _, phase in

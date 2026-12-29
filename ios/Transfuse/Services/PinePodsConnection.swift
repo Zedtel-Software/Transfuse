@@ -137,6 +137,11 @@ final class PinePodsConnection {
         return (try? await api.segments(episode: episode, user: user)) ?? []
     }
 
+    func transcript(for item: PodcastItem) async -> [TranscriptCue] {
+        guard let api, let user, let episode = episodes[item.audioURL.absoluteString] else { return [] }
+        return (try? await api.transcript(episode: episode, user: user)) ?? []
+    }
+
     /// Called as an episode plays; sends at most every 15 seconds.
     func record(_ item: PodcastItem, position: TimeInterval, duration: TimeInterval?) {
         guard let api, let user, let episode = episodes[item.audioURL.absoluteString] else { return }

@@ -99,6 +99,30 @@ struct PinePodsAPI: Sendable {
         return reply.ad_audio == "mismatch" ? reply.segments.filter { $0.kind != "ad" } : reply.segments
     }
 
+    /// The transcript the server made of an episode (empty until it has one).
+    func transcript(episode: Episode, user: Int) async throws -> [TranscriptCue] {
+        struct Line: Decodable { var start: Double; var text: String; var speaker: String? }
+        struct Stored: Decodable {
+            var lines: [Line]
+            enum CodingKeys: String, CodingKey { case segments }
+            init(from decoder: Decoder) throws {
+                let box = try decoder.container(keyedBy: CodingKeys.self)
+                // Stored as JSON, which some versions send as text.
+                if let text = try? box.decode(String.self, forKey: .segments) {
+                    lines = (try? JSONDecoder().decode([Line].self, from: Data(text.utf8))) ?? []
+                } else {
+                    lines = (try? box.decode([Line].self, forKey: .segments)) ?? []
+                }
+            }
+        }
+        struct Reply: Decodable { var transcript: Stored? }
+        let path = "/api/data/episode_transcript?episode_id=\(episode.episodeid)&user_id=\(user)"
+        let reply = try Self.decode(Reply.self, from: try await send(path))
+        return (reply.transcript?.lines ?? []).map {
+            TranscriptCue(start: $0.start, speaker: $0.speaker, text: $0.text.trimmingCharacters(in: .whitespaces))
+        }
+    }
+
     /// Searches what was said, across your transcribed episodes.
     func quotes(_ term: String) async throws -> [QuoteHit] {
         struct Reply: Decodable { var results: [QuoteHit] }

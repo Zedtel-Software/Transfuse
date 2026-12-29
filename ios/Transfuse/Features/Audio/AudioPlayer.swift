@@ -71,7 +71,45 @@ final class AudioPlayer {
     @ObservationIgnored private let metadata = MetadataReceiver()
 
     /// Ads and other marked stretches of the episode playing (from PinePods).
-    var segments: [PinePodsAPI.Segment] = []
+    /// What PinePods marked in the episode playing, as it sent it.
+    var found: [PinePodsAPI.Segment] = []
+
+    /// A marked ad with your correction, if any, on top.
+    struct Ad: Identifiable {
+        var id: String
+        var segment: PinePodsAPI.Segment
+        var corrected = false
+        var rejected = false
+    }
+
+    /// Your fixes, kept on this device: [start, end], or empty for "not an ad".
+    private(set) var adFixes = UserDefaults.standard.dictionary(forKey: "adFixes") as? [String: [Double]] ?? [:]
+
+    var ads: [Ad] {
+        guard let episode = currentPodcast else { return [] }
+        return found.filter { $0.kind == "ad" }.map { segment in
+            var ad = Ad(id: "\(episode.audioURL.absoluteString)|\(Int(segment.start_time))", segment: segment)
+            if let fix = adFixes[ad.id] {
+                ad.corrected = true
+                if fix.count == 2 {
+                    ad.segment.start_time = fix[0]
+                    ad.segment.end_time = fix[1]
+                    ad.segment.status = "confirmed"
+                } else {
+                    ad.rejected = true
+                }
+            }
+            return ad
+        }
+    }
+
+    /// `nil` goes back to what PinePods found; an empty array means it isn't an ad.
+    func fixAd(_ id: String, _ times: [Double]?) {
+        adFixes[id] = times
+        UserDefaults.standard.set(adFixes, forKey: "adFixes")
+    }
+
+    var segments: [PinePodsAPI.Segment] { ads.filter { !$0.rejected }.map(\.segment) }
 
     /// An ad playing now that's still waiting for review, so it's offered rather than skipped.
     var offeredAd: PinePodsAPI.Segment? {
@@ -234,7 +272,7 @@ final class AudioPlayer {
     private func load(_ i: Int) {
         playQueue.move(to: i)
         position = 0
-        segments = []
+        found = []
         duration = queue[i].track.duration
         failure = nil
         stream = nil
@@ -298,7 +336,8 @@ final class AudioPlayer {
         guard time.isNumeric else { return }
         position = time.seconds
         if isPlaying, let skip = segments.first(where: {
-            ($0.status == nil || $0.status == "active" || $0.status == "confirmed") && $0.kind == "ad"
+            ($0.status == nil || $0.status == "active" || $0.status == "confirmed"
+                || $0.status == "pending" && UserDefaults.standard.bool(forKey: "autoSkipAds")) && $0.kind == "ad"
                 && position >= $0.start_time && position < $0.end_time - 1
         }) {
             seek(to: skip.end_time)

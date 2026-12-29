@@ -500,7 +500,7 @@ struct LivePodcastPlayerView: View {
     var episode: PodcastItem
 
     enum Pane: String, CaseIterable, Identifiable {
-        case notes = "Notes", chapters = "Chapters", transcript = "Transcript"
+        case notes = "Notes", chapters = "Chapters", transcript = "Transcript", ads = "Ads"
         var id: Self { self }
     }
 
@@ -512,11 +512,13 @@ struct LivePodcastPlayerView: View {
     @State private var query = ""
     @State private var searching = false
     @State private var showsSleep = false
+    @AppStorage("autoSkipAds") private var autoSkipAds = false
 
     private var show: PodcastShow? { model.podcasts.show(for: episode) }
     private var duration: TimeInterval { max(model.audio.duration, episode.duration ?? 0, 1) }
     private var panes: [Pane] {
         [.notes] + (chapters.isEmpty ? [] : [.chapters]) + (transcript.isEmpty ? [] : [.transcript])
+            + (model.audio.ads.isEmpty ? [] : [.ads])
     }
     private var activeChapter: Int? { chapters.lastIndex { $0.startTime <= model.audioPosition + 0.5 } }
     private var activeCue: Int? { transcript.lastIndex { $0.start <= model.audioPosition + 0.5 } }
@@ -629,6 +631,7 @@ struct LivePodcastPlayerView: View {
                     case .notes: notes
                     case .chapters: chapterList
                     case .transcript: transcriptList
+                    case .ads: adList
                     }
                 }
                 .onChange(of: activeCue) { _, cue in
@@ -647,7 +650,9 @@ struct LivePodcastPlayerView: View {
         .task(id: episode.id) {
             pane = .notes
             chapters = (try? await model.podcasts.chapters(for: episode)) ?? []
-            transcript = (try? await model.podcasts.transcript(for: episode)) ?? []
+            // PinePods' own first: it was made from the copy it plays. Else the publisher's.
+            let own = await model.pinepods.transcript(for: episode)
+            transcript = own.isEmpty ? (try? await model.podcasts.transcript(for: episode)) ?? [] : own
         }
     }
 
@@ -692,6 +697,57 @@ struct LivePodcastPlayerView: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(index == activeChapter ? .isSelected : [])
             }
+        }
+    }
+
+    private var adList: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Toggle("Auto-skip ads", isOn: $autoSkipAds).font(.zed(15, .semibold))
+            Text("Off, you get a Skip Ad button. Times you correct here are always skipped, and stay on this device.")
+                .font(.zed(12.5)).foregroundStyle(Palette.textSecondary)
+            ForEach(model.audio.ads) { ad in
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("\(ad.segment.start_time.clock) – \(ad.segment.end_time.clock)")
+                            .font(.zed(17, .semibold)).monospacedDigit()
+                            .strikethrough(ad.rejected)
+                        Spacer()
+                        Button("Listen") {
+                            model.audio.seek(to: max(ad.segment.start_time - 3, 0))
+                            model.audio.play()
+                        }
+                    }
+                    if !ad.rejected {
+                        adEdge("Starts", ad, start: true)
+                        adEdge("Ends", ad, start: false)
+                    }
+                    HStack(spacing: 18) {
+                        if !ad.rejected { Button("Not an Ad") { model.audio.fixAd(ad.id, []) } }
+                        if ad.corrected { Button("Undo My Changes") { model.audio.fixAd(ad.id, nil) } }
+                    }
+                }
+                .font(.zed(13.5))
+                .buttonStyle(.borderless)
+            }
+        }
+        .tint(Palette.accent)
+        .padding(.vertical, 8)
+    }
+
+    /// One end of an ad: a second either way, or wherever you're listening now.
+    private func adEdge(_ label: String, _ ad: AudioPlayer.Ad, start: Bool) -> some View {
+        let time = start ? ad.segment.start_time : ad.segment.end_time
+        func set(_ new: TimeInterval) {
+            let from = start ? min(max(new, 0), ad.segment.end_time - 1) : ad.segment.start_time
+            let to = start ? ad.segment.end_time : max(new, ad.segment.start_time + 1)
+            model.audio.fixAd(ad.id, [from, to])
+        }
+        return HStack(spacing: 14) {
+            Text("\(label) \(time.clock)").monospacedDigit().foregroundStyle(Palette.textSecondary)
+            Spacer()
+            Button("−1s") { set(time - 1) }
+            Button("+1s") { set(time + 1) }
+            Button("Use current time") { set(model.audioPosition) }
         }
     }
 
