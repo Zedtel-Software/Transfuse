@@ -473,9 +473,8 @@ final class AppModel {
     /// A tapped notification: a finished recording plays; otherwise Live TV opens (DVR).
     func openNotification(_ opened: PushNotifications.Opened) {
         push.opened = nil
-        if opened.event == "finished", let recording = server.recording(opened.recordingID), var video = server.playable(recording) {
-            video.identity = tvdb.match(title: recording.title, airDate: recording.start)?.identity
-            play(video)
+        if opened.event == "finished", let recording = server.recording(opened.recordingID) {
+            play(recording)
         } else {
             selectedTab = .live
         }
@@ -547,6 +546,19 @@ final class AppModel {
     }
 
     func play(_ video: PlayableVideo) { playingVideo = video }
+
+    func recordingPlace(_ id: String) -> TimeInterval { RecordingPlaces.position(id, profile: profileName) }
+
+    /// Plays a DVR recording from where you stopped, or from the beginning.
+    func play(_ recording: ServerRecording, fromStart: Bool = false) {
+        guard var video = server.playable(recording) else { return }
+        video.identity = tvdb.match(title: recording.title, airDate: recording.start)?.identity
+        video.recordingID = recording.id
+        // A recording still in progress opens at its live end unless told where to go.
+        let place = fromStart ? 0 : recordingPlace(recording.id)
+        video.position = video.isGrowing ? max(place, 0.1) : place
+        playingVideo = video
+    }
 
     // MARK: Recording what's on
 
@@ -756,7 +768,6 @@ final class SleepTimer {
     var ignoresProgress = false {
         didSet {
             guard ignoresProgress != oldValue else { return }
-            if ignoresProgress { cancel() }
             onIgnore?(ignoresProgress)
         }
     }
@@ -770,7 +781,6 @@ final class SleepTimer {
         case .minutes(let minutes): endsAt = Date().addingTimeInterval(TimeInterval(minutes * 60))
         case .endOfEpisode: endsAt = Date().addingTimeInterval(episodeRemaining)
         }
-        ignoresProgress = false
         held = nil
         if !playing { setPlaying(false) }
         onChange?()

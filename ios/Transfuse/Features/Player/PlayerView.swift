@@ -22,6 +22,8 @@ struct PlayerView: View {
     /// Jellyfin: the stream playing now (switching tracks can replace it).
     @State private var jellyfin: JellyfinStream?
     @State private var switchingTracks = false
+    /// Your place when you chose not to save it; Jellyfin is told this until you stop.
+    @State private var heldPosition: TimeInterval?
     @State private var pip = PictureInPicture()
     /// Subtitles from OpenSubtitles or a file, drawn over the video.
     @State private var external: ExternalSubtitles?
@@ -123,7 +125,7 @@ struct PlayerView: View {
             }
         }
         .onDisappear {
-            let keepsPlace = model.sleep.ignoresProgress
+            let stoppedAt = model.sleep.ignoresProgress ? heldPosition ?? video.position : position
             // Unless another episode or channel has already taken over.
             scrobble(.stop)
             if model.playingVideo == nil {
@@ -132,10 +134,10 @@ struct PlayerView: View {
                 UIApplication.shared.isIdleTimerDisabled = false
                 model.sleep.setPlaying(model.audio.isPlaying)
             }
+            savePlace(stoppedAt)
             engine?.stop()
             if let session = video.liveSession { Task { await model.server.leave(session) } }
-            if !keepsPlace, let stream = jellyfin {
-                let stoppedAt = position
+            if let stream = jellyfin {
                 Task { await model.jellyfin.reportStopped(stream, position: stoppedAt) }
             }
         }
@@ -146,13 +148,23 @@ struct PlayerView: View {
         .task(id: jellyfin?.url) {
             // Jellyfin: report playback so Continue Watching and other devices stay current.
             guard let stream = jellyfin else { return }
-            if !model.sleep.ignoresProgress { await model.jellyfin.reportStart(stream, position: position) }
+            // The next episode can start with the switch already on.
+            if model.sleep.ignoresProgress && heldPosition == nil { heldPosition = position }
+            await model.jellyfin.reportStart(stream, position: heldPosition ?? position)
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
                 guard !Task.isCancelled else { return }
-                if !model.sleep.ignoresProgress {
-                    await model.jellyfin.reportProgress(stream, position: position, paused: !isPlaying)
-                }
+                // Keep reporting even when not saving: silence lets the server drop the session.
+                await model.jellyfin.reportProgress(stream, position: heldPosition ?? position, paused: !isPlaying)
+            }
+        }
+        .task(id: video.recordingID) {
+            // Saved as you go, in case the app is closed from under the player.
+            guard video.recordingID != nil else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled else { return }
+                savePlace(model.sleep.ignoresProgress ? heldPosition ?? video.position : position)
             }
         }
         .task(id: video.liveSession?.id) {
@@ -183,7 +195,8 @@ struct PlayerView: View {
             if let segment = currentSegment, model.autoSkip.contains(segment.kind) { skip(segment) }
         }
         .onChange(of: model.sleep.ignoresProgress) { _, on in
-            // One last save of where you are; nothing after it.
+            // Save where you are now, and hold it there.
+            heldPosition = on ? position : nil
             guard on, let stream = jellyfin else { return }
             let at = position
             Task { await model.jellyfin.reportProgress(stream, position: at, paused: !isPlaying) }
@@ -215,6 +228,11 @@ struct PlayerView: View {
                 tick()
             }
         }
+    }
+
+    private func savePlace(_ at: TimeInterval) {
+        guard let id = video.recordingID else { return }
+        RecordingPlaces.save(id, profile: model.profileName, position: at, duration: duration, isGrowing: video.isGrowing)
     }
 
     /// The next or previous channel in the lineup. The new one opens in a new player.

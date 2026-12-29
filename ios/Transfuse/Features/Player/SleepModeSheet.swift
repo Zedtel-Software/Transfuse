@@ -27,7 +27,7 @@ struct SleepModeSheet: View {
                     .overlay(Image(systemName: "moon").font(.system(size: 20, weight: .medium)).foregroundStyle(.white))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Sleep Mode").font(.zTitle2).tracking(-0.4)
-                    Text("Stop after a while, or keep playing without saving").font(.zed(13)).foregroundStyle(.secondary)
+                    Text("Stop after a while, keep your place, or both").font(.zed(13)).foregroundStyle(.secondary)
                 }
             }
             .padding(.bottom, 22)
@@ -114,7 +114,7 @@ struct SleepModeSheet: View {
             Toggle(isOn: $bindableSleep.ignoresProgress) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Keep playing, don't save my place").font(.zed(15, .semibold))
-                    Text("For falling asleep to something: it plays on, and your place stays where it is now until you stop.")
+                    Text("For falling asleep to something: your place stays where it is now while it plays on. Add a timer above to stop it too.")
                         .font(.zed(12.5)).foregroundStyle(.secondary)
                 }
             }

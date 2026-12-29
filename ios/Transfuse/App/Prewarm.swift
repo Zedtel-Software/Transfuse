@@ -27,6 +27,8 @@ extension AppModel {
             if UserDefaults.standard.object(forKey: "prewarm") as? Bool ?? true, playingVideo == nil {
                 for channel in channelsToWarm {
                     if Task.isCancelled { return }
+                    // Tuned in mid-pass: stop asking the server for other channels.
+                    if playingVideo != nil { break }
                     if let url = channel.streamURL {
                         _ = try? await URLSession.shared.data(from: url)
                     } else {

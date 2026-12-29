@@ -12,6 +12,8 @@ struct DVRView: View {
     @State private var exporting: Recording?
     @State private var editingSeries: ServerSeries?
     @State private var failure: String?
+    /// A recording you're part way through: resume it or start over?
+    @State private var resuming: ServerRecording?
 
     private var server: ServerConnection { model.server }
     private var live: Bool { server.isConnected }
@@ -137,10 +139,7 @@ struct DVRView: View {
                 let match = model.tvdb.match(title: item.title, airDate: item.start)
                 let recording = Recording(item, match: match)
                 Button {
-                    if var video = server.playable(item) {
-                        video.identity = match?.identity
-                        model.play(video)
-                    }
+                    if model.recordingPlace(item.id) > 0 { resuming = item } else { model.play(item) }
                 } label: {
                     RecordingCard(recording: recording, isRecording: item.status == .recording)
                 }
@@ -174,6 +173,11 @@ struct DVRView: View {
             }
         }
         .frame(minHeight: server.library.isEmpty ? 220 : 0)
+        .confirmationDialog(resuming?.title ?? "", isPresented: Binding(get: { resuming != nil }, set: { if !$0 { resuming = nil } }),
+                            titleVisibility: .visible, presenting: resuming) { item in
+            Button("Resume from \(model.recordingPlace(item.id).clock)") { model.play(item) }
+            Button("Start from Beginning") { model.play(item, fromStart: true) }
+        }
         .task(id: server.library.map(\.id)) {
             // TheTVDB: artwork and episode names, one recording at a time.
             guard model.tvdb.isAvailable else { return }

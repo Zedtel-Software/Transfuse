@@ -176,8 +176,32 @@ struct PlayableVideo: Identifiable, Hashable {
     var followsChannel = false
     /// From Jellyfin: the player reports start, progress and stop so Continue Watching stays current.
     var jellyfin: JellyfinStream? = nil
+    /// A DVR recording's id: your place in it is kept on this device.
+    var recordingID: String? = nil
     /// What it is (movie or episode ids), for Trakt scrobbling and OpenSubtitles.
     var identity: MediaIdentity? = nil
+}
+
+/// Where you stopped in each DVR recording, per profile. Diffuse doesn't keep this, so it
+/// stays on this device.
+enum RecordingPlaces {
+    private static let key = "recordingPlaces"
+
+    private static var all: [String: Double] {
+        UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
+    }
+
+    static func position(_ id: String, profile: String) -> TimeInterval {
+        all["\(profile)|\(id)"] ?? 0
+    }
+
+    /// Barely started or (once it has finished recording) all but over counts as no place.
+    static func save(_ id: String, profile: String, position: TimeInterval, duration: TimeInterval, isGrowing: Bool) {
+        var places = all
+        let done = !isGrowing && duration > 1 && position > duration * 0.95
+        places["\(profile)|\(id)"] = position < 30 || done ? nil : position
+        UserDefaults.standard.set(places, forKey: key)
+    }
 }
 
 /// A movie or episode as other services know it: IMDb, TMDb and TheTVDB ids (the episode's

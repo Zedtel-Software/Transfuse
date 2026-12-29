@@ -103,11 +103,22 @@ final class PlaybackEngine {
         if isBuffering && abs(currentTime - at) < 0.5 { ended = true }
     }
 
-    private func seekToStart() {
+    /// HLS can drop or interrupt a seek made as playback begins, so check that it landed and
+    /// ask again if not. Until it does, `currentTime` stays at the resume point, so that's what
+    /// gets saved, never the start of the file.
+    private func seekToStart(attempt: Int = 1) {
         guard let start = startTime else { return }
-        startTime = nil
-        player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-            Task { @MainActor in self?.seekingToStart = false }
+        player.seek(to: CMTime(seconds: start, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            Task { @MainActor in
+                guard let self, self.startTime != nil else { return }
+                if finished && abs(self.player.currentTime().seconds - start) < 10 {
+                    self.startTime = nil
+                    self.seekingToStart = false
+                } else if attempt < 10 {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    self.seekToStart(attempt: attempt + 1)
+                }
+            }
         }
     }
 
@@ -197,6 +208,9 @@ final class PlaybackEngine {
     }
 
     func seek(to seconds: TimeInterval) {
+        // A seek of your own replaces the resume.
+        startTime = nil
+        seekingToStart = false
         let target = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
         currentTime = max(0, seconds)
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.5, preferredTimescale: 600))
