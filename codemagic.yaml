@@ -1,9 +1,17 @@
-# Builds started by hand in Codemagic, for when GitHub has no Mac free.
+# Codemagic builds every new commit on main. A build can also be started by hand there.
 workflows:
   ios:
     name: iOS build and tests
     instance_type: mac_mini_m2
     max_build_duration: 60
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: true
+      cancel_previous_builds: true
     environment:
       xcode: 26.3
     scripts:
