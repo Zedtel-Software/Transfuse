@@ -13,6 +13,8 @@ workflows:
           source: true
       cancel_previous_builds: true
     environment:
+      groups:
+        - discord
       xcode: 26.3
     scripts:
       - name: Install XcodeGen
@@ -65,3 +67,8 @@ workflows:
       - ios/Transfuse.ipa
       - /tmp/diffuse-fixture/server.log
       - /tmp/diffuse-fixture/source.log
+    publishing:
+      scripts:
+        # Runs after failed builds too.
+        - name: Send the result to Discord
+          script: ios/scripts/send-to-discord.sh
