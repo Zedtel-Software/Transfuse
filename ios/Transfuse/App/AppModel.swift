@@ -98,45 +98,88 @@ final class AppModel {
     private(set) var fromDiffuse = false
     @ObservationIgnored private var resolvedSources = false
 
-    /// Connects each kind of source once per launch: Diffuse's, or your own when it can't be
-    /// reached or is only the DVR. Never both.
+    /// Connects each kind of source: Diffuse's, or your fallback addresses while it's down.
+    /// Never both. Asked again whenever Diffuse comes or goes.
     func resolveSources() async {
         await syncProfiles()
+        // One at a time, and finished even if whoever asked stops waiting.
+        let previous = resolving
+        let next = Task {
+            await previous?.value
+            await decideSources()
+        }
+        resolving = next
+        await next.value
+    }
+
+    @ObservationIgnored private var resolving: Task<Void, Never>?
+
+    private func decideSources() async {
         // Still waiting for Diffuse's password: decide once it's in.
-        guard !resolvedSources, server.state != .needsPassword else { return }
+        guard server.state != .needsPassword else { return }
         // Nothing to decide until there's an address, or you've said there won't be one.
         guard server.baseURL != nil || chosenMode == DiffuseMode.off.rawValue else { return }
-        resolvedSources = true
+        // Once running, only "everything" changes, and only when Diffuse comes or goes.
+        if resolvedSources, diffuseMode != .provider || server.isConnected == fromDiffuse { return }
         let last = Self.stored("diffuseSources")
         var own = Self.stored("ownSources")
-        // Whatever is connected and didn't come from Diffuse is yours.
-        func mine<T: Equatable>(_ current: T?, _ theirs: T?, _ kept: T?) -> T? {
-            current == nil ? nil : current == theirs ? kept : current
+        // Whatever is connected and didn't come from Diffuse is yours. While Diffuse is the
+        // source nothing connected is, so what was saved stays as it is.
+        if !UserDefaults.standard.bool(forKey: "diffuseOnly") {
+            func mine<T: Equatable>(_ current: T?, _ theirs: T?, _ kept: T?) -> T? {
+                current == nil ? nil : current == theirs ? kept : current
+            }
+            own.jellyfin = mine(jellyfin.shared, last.jellyfin, own.jellyfin)
+            own.calibre = mine(calibre.shared, last.calibre, own.calibre)
+            own.pinepods = mine(pinepods.shared, last.pinepods, own.pinepods)
+            Self.store(own, "ownSources")
         }
-        own.jellyfin = mine(jellyfin.shared, last.jellyfin, own.jellyfin)
-        own.calibre = mine(calibre.shared, last.calibre, own.calibre)
-        own.pinepods = mine(pinepods.shared, last.pinepods, own.pinepods)
-        Self.store(own, "ownSources")
-        let hasOwn = own.jellyfin != nil || own.calibre != nil || own.pinepods != nil || iptv.isConfigured
-        diffuseMode = DiffuseMode.initial(saved: chosenMode, hasOwnSources: hasOwn)
-        server.dvrOnly = diffuseMode != .provider
-        guard diffuseMode == .provider, let theirs = try? await server.sources() else {
+        fallbacks = own
+        if !resolvedSources {
+            let hasOwn = own.jellyfin != nil || own.calibre != nil || own.pinepods != nil || iptv.isConfigured
+            diffuseMode = DiffuseMode.initial(saved: chosenMode, hasOwnSources: hasOwn)
+            server.dvrOnly = diffuseMode != .provider
+        }
+        var theirs: SharedSources?
+        if diffuseMode == .provider { theirs = try? await server.sources() }
+        // Already using your own, and Diffuse still isn't answering.
+        if resolvedSources, theirs == nil, !fromDiffuse { return }
+        resolvedSources = true
+        fromDiffuse = theirs != nil
+        UserDefaults.standard.set(fromDiffuse, forKey: "diffuseOnly")
+        guard let theirs else {
             // Let go of what Diffuse was providing that you have no address of your own for.
-            if own.jellyfin == nil, last.jellyfin != nil, jellyfin.shared == last.jellyfin { await jellyfin.disconnect() }
+            // Its sign-ins aren't yours to sign out.
+            if own.jellyfin == nil, last.jellyfin != nil, jellyfin.shared == last.jellyfin { await jellyfin.disconnect(signOut: false) }
             if own.calibre == nil, last.calibre != nil, calibre.shared == last.calibre { calibre.disconnect() }
             if own.pinepods == nil, last.pinepods != nil, pinepods.shared == last.pinepods { pinepods.disconnect(podcasts) }
             return await apply(own)
         }
-        fromDiffuse = true
         Self.store(theirs, "diffuseSources")
-        var chosen = own
-        chosen.jellyfin = theirs.jellyfin ?? own.jellyfin
-        chosen.calibre = theirs.calibre ?? own.calibre
-        chosen.pinepods = theirs.pinepods ?? own.pinepods
-        await apply(chosen)
+        // Only Diffuse's. Your own stay saved for when it's down, so don't sign out of them.
+        if theirs.jellyfin == nil, jellyfin.shared != nil { await jellyfin.disconnect(signOut: false) }
+        if theirs.calibre == nil, calibre.shared != nil { calibre.disconnect() }
+        if theirs.pinepods == nil, pinepods.shared != nil { pinepods.disconnect(podcasts) }
+        await apply(theirs)
         for station in theirs.radio ?? [] {
             radio.keep(name: station.name, genre: station.genre, url: station.streamURL, kind: station.kind)
         }
+    }
+
+    /// Your own addresses, used while Diffuse is down.
+    private(set) var fallbacks = SharedSources()
+
+    /// Saves a fallback address. It's put to use at once if Diffuse is down now.
+    func saveFallbacks(_ change: (inout SharedSources) -> Void) async {
+        var own = Self.stored("ownSources")
+        change(&own)
+        Self.store(own, "ownSources")
+        fallbacks = own
+        guard diffuseMode == .provider, !fromDiffuse else { return }
+        if own.jellyfin == nil, jellyfin.shared != nil { await jellyfin.disconnect(signOut: false) }
+        if own.calibre == nil, calibre.shared != nil { calibre.disconnect() }
+        if own.pinepods == nil, pinepods.shared != nil { pinepods.disconnect(podcasts) }
+        await apply(own)
     }
 
     private func apply(_ chosen: SharedSources) async {

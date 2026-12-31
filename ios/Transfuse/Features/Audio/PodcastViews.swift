@@ -514,6 +514,7 @@ struct LivePodcastPlayerView: View {
     @State private var pane: Pane = .notes
     @State private var chapters: [PodcastChapters.Chapter] = []
     @State private var transcript: [TranscriptCue] = []
+    @State private var loadingTranscript = true
     @State private var query = ""
     @State private var searching = false
     @State private var showsSleep = false
@@ -522,7 +523,7 @@ struct LivePodcastPlayerView: View {
     private var show: PodcastShow? { model.podcasts.show(for: episode) }
     private var duration: TimeInterval { max(model.audio.duration, episode.duration ?? 0, 1) }
     private var panes: [Pane] {
-        [.notes] + (chapters.isEmpty ? [] : [.chapters]) + (transcript.isEmpty ? [] : [.transcript])
+        [.notes] + (chapters.isEmpty ? [] : [.chapters]) + [.transcript]
             + (model.audio.ads.isEmpty ? [] : [.ads])
     }
     private var activeChapter: Int? { chapters.lastIndex { $0.startTime <= model.audioPosition + 0.5 } }
@@ -536,7 +537,7 @@ struct LivePodcastPlayerView: View {
                 Spacer()
                 Eyebrow(text: ["Podcast", episode.episodeLabel].compactMap { $0 }.joined(separator: " · "), color: Palette.accent, size: 10)
                 Spacer()
-                if pane == .transcript {
+                if pane == .transcript, !transcript.isEmpty {
                     GlassCircleButton(systemImage: "magnifyingglass", size: 36, label: "Search transcript") { searching.toggle() }
                 } else {
                     Color.clear.frame(width: 36, height: 36)
@@ -619,13 +620,11 @@ struct LivePodcastPlayerView: View {
             }
             .padding(.top, 20)
 
-            if panes.count > 1 {
-                Picker("Pane", selection: $pane) {
-                    ForEach(panes) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .padding(.top, 22)
+            Picker("Pane", selection: $pane) {
+                ForEach(panes) { Text($0.rawValue).tag($0) }
             }
+            .pickerStyle(.segmented)
+            .padding(.top, 22)
             if searching && pane == .transcript {
                 TextField("Search transcript", text: $query).textFieldStyle(.roundedBorder).padding(.top, 10)
             }
@@ -655,9 +654,17 @@ struct LivePodcastPlayerView: View {
         .task(id: episode.id) {
             pane = .notes
             chapters = (try? await model.podcasts.chapters(for: episode)) ?? []
+        }
+        // Asked again after each PinePods sync: the player can be open before the first one ends.
+        .task(id: "\(model.pinepods.syncs) \(episode.id)") {
+            loadingTranscript = true
+            transcript = []
             // PinePods' own first: it was made from the copy it plays. Else the publisher's.
             let own = await model.pinepods.transcript(for: episode)
-            transcript = own.isEmpty ? (try? await model.podcasts.transcript(for: episode)) ?? [] : own
+            let found = own.isEmpty ? (try? await model.podcasts.transcript(for: episode)) ?? [] : own
+            guard !Task.isCancelled else { return }
+            transcript = found
+            loadingTranscript = false
         }
     }
 
@@ -778,7 +785,16 @@ struct LivePodcastPlayerView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { model.audio.seek(to: line.start) }
             }
-            if lines.isEmpty { ContentUnavailableView.search(text: query) }
+            if transcript.isEmpty {
+                if loadingTranscript || model.pinepods.syncing {
+                    ProgressView().frame(maxWidth: .infinity)
+                } else {
+                    Text("No transcript for this episode.").font(.zed(15)).foregroundStyle(Palette.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else if lines.isEmpty {
+                ContentUnavailableView.search(text: query)
+            }
         }
         .padding(.vertical, 8)
     }

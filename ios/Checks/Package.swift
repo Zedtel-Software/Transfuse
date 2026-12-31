@@ -8,6 +8,8 @@ import PackageDescription
 
 let package = Package(
     name: "TransfuseChecks",
+    // The app's code expects a recent system; without this a Mac build assumes a very old one.
+    platforms: [.macOS("15.0")],
     targets: [
         .target(name: "TransfuseAPI", swiftSettings: [.unsafeFlags(["-swift-version", "5"])]),
         .testTarget(name: "TransfuseAPITests", dependencies: ["TransfuseAPI"], resources: [.copy("Fixtures")]),

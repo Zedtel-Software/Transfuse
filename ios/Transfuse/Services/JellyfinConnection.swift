@@ -123,6 +123,16 @@ final class JellyfinConnection {
         }
     }
 
+    /// Signs in without switching to that Jellyfin: for a fallback address.
+    func signIn(to address: String, username: String, password: String) async throws -> SharedSources.Jellyfin {
+        guard let url = JellyfinAPI.normalise(address) else {
+            throw ServerError(status: 0, message: "Enter the Jellyfin address, like media.local or 192.168.1.20:8096.")
+        }
+        let api = JellyfinAPI(baseURL: url, token: nil, userID: nil, deviceID: deviceID, deviceName: DeviceInfo.name)
+        let auth = try await api.authenticate(username: username, password: password)
+        return .init(url: url.absoluteString, user: auth.user.name, userID: auth.user.id, token: auth.accessToken)
+    }
+
     // MARK: Quick Connect
 
     /// The pending Quick Connect request (address, secret) while the user approves the code.
@@ -242,8 +252,8 @@ final class JellyfinConnection {
         nextUp = (try? await api.nextUp(limit: 16)) ?? nextUp
     }
 
-    func disconnect() async {
-        if let api, token != nil { try? await api.logout() }
+    func disconnect(signOut: Bool = true) async {
+        if signOut, let api, token != nil { try? await api.logout() }
         if let baseURL { Keychain.delete(account: Self.account(baseURL)) }
         for key in [Key.url, Key.user, Key.userID] { defaults.removeObject(forKey: key) }
         baseURL = nil

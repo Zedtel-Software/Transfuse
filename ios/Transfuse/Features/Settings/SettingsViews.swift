@@ -5,7 +5,7 @@ import UIKit
 /// Settings hub: every settings screen from the design in one place.
 struct SettingsView: View {
     enum Route: Hashable {
-        case sources, profiles, appearance, devices, dvr, favorites, equalizer
+        case sources, profiles, appearance, devices, dvr, favorites, equalizer, fallbacks
     }
 
     @Environment(AppModel.self) private var model
@@ -76,6 +76,12 @@ struct SettingsView: View {
                     row(.devices, "Devices & Battery", "battery.75percent", 145)
                 }
 
+                if model.diffuseMode == .provider {
+                    Section("Advanced") {
+                        row(.fallbacks, "Fallback URLs", "arrow.triangle.branch", 220)
+                    }
+                }
+
                 ResetSection()
 
                 Section {
@@ -105,6 +111,7 @@ struct SettingsView: View {
                 case .dvr: DVRProvidersView()
                 case .favorites: ManageFavoritesView()
                 case .equalizer: EqualizerView()
+                case .fallbacks: FallbackURLsView()
                 }
             }
             .navigationDestination(for: LiveRoute.self) { route in

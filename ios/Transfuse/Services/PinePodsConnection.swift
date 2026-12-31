@@ -10,6 +10,8 @@ final class PinePodsConnection {
 
     private(set) var address = UserDefaults.standard.string(forKey: "pinepodsURL") ?? ""
     private(set) var syncing = false
+    /// Counts finished syncs, for views that asked before one was done.
+    private(set) var syncs = 0
     private(set) var status = ""
     /// Server episodes by audio URL.
     @ObservationIgnored private var episodes: [String: PinePodsAPI.Episode] = [:]
@@ -54,7 +56,10 @@ final class PinePodsConnection {
     func sync(_ library: PodcastLibrary) async {
         guard let api, !syncing else { return }
         syncing = true
-        defer { syncing = false }
+        defer {
+            syncing = false
+            syncs += 1
+        }
         do {
             let id = try await api.userID()
             user = id

@@ -99,7 +99,14 @@ private struct SleepAndSources: ViewModifier {
     func body(content: Content) -> some View {
         content
             .task { model.watchSleepTimer() }
-            .task(id: model.server.isConnected) { await model.resolveSources() }
+            .task(id: model.server.isConnected) {
+                // A moment's drop isn't Diffuse being down.
+                if model.fromDiffuse && !model.server.isConnected {
+                    try? await Task.sleep(for: .seconds(15))
+                    if Task.isCancelled { return }
+                }
+                await model.resolveSources()
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await model.resolveSources() } }
             }

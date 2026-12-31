@@ -70,12 +70,17 @@ struct SourcesView: View {
         }
     }
 
+    /// With everything from Diffuse, your own addresses are set under Fallback URLs.
+    private func fromDiffuseOnly(_ row: String) -> Bool {
+        model.diffuseMode == .provider && [Self.jellyfinRow, Self.calibreRow, Self.iptvRow, "PinePods"].contains(row)
+    }
+
     private var note: String {
         if let chosen = model.chosenMode, chosen != model.diffuseMode.rawValue { return "Close and reopen Transfuse to switch." }
         if model.diffuseMode == .off { return "Media comes from your own addresses." }
         if model.diffuseMode == .dvr { return "Media comes from your own addresses. Diffuse only records." }
-        return model.fromDiffuse ? "Media comes from Diffuse. Add sources on its web page."
-            : "Diffuse couldn't be reached at launch, so your own addresses are in use."
+        return model.fromDiffuse ? "Media comes from Diffuse. Add sources on its web page. For when it's down, see Settings, Fallback URLs."
+            : "Diffuse is down, so your fallback addresses are in use."
     }
 
     private var content: some View {
@@ -97,10 +102,11 @@ struct SourcesView: View {
                         VStack(alignment: .leading, spacing: 9) {
                             Eyebrow(text: groups[g].label)
                             GroupCard {
-                                ForEach(groups[g].rows.indices, id: \.self) { r in
+                                let shown = groups[g].rows.indices.filter { !fromDiffuseOnly(groups[g].rows[$0].name) }
+                                ForEach(shown, id: \.self) { r in
                                     IntegrationRow(row: display(groups[g].rows[r])) { tap(group: g, row: r) }
                                         .overlay(alignment: .top) {
-                                            if r > 0 { Rectangle().fill(Palette.hairline).frame(height: 1) }
+                                            if r != shown.first { Rectangle().fill(Palette.hairline).frame(height: 1) }
                                         }
                                 }
                             }
