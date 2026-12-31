@@ -859,7 +859,7 @@ struct PlayerView: View {
                 .foregroundStyle(.white)
                 .frame(width: size, height: size)
                 .contentShape(Circle())
-                .background(.ultraThinMaterial, in: Circle())
+                .glassEffect(.regular.interactive(), in: .circle)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(isPlaying ? "Pause" : "Play")
