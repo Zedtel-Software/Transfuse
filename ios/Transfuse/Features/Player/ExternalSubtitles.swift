@@ -11,6 +11,16 @@ struct ExternalSubtitles: Equatable {
     func text(at time: TimeInterval) -> String? { SubtitleFile.cue(at: time, in: cues, offset: offset)?.text }
 }
 
+extension ExternalSubtitles {
+    /// A subtitle file saved with a download.
+    init?(_ saved: SavedSubtitle) {
+        guard let data = try? Data(contentsOf: saved.file) else { return nil }
+        let cues = SubtitleFile.parse(data)
+        guard !cues.isEmpty else { return nil }
+        self.init(label: saved.label, cues: cues)
+    }
+}
+
 /// The on-screen caption for external subtitles.
 struct ExternalSubtitleOverlay: View {
     var text: String?

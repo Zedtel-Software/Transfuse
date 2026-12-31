@@ -689,6 +689,16 @@ final class JellyfinConnection {
         try? await api?.reportProgress(stream, position: position, paused: paused)
     }
 
+    /// The same for a place saved while offline. False when it didn't get there.
+    func sendPlace(_ stream: JellyfinStream, position: TimeInterval) async -> Bool {
+        guard let api else { return false }
+        do { try await api.reportStopped(stream, position: position) } catch { return false }
+        stopsReported += 1
+        continueWatching = (try? await api.resume(limit: 16)) ?? continueWatching
+        nextUp = (try? await api.nextUp(limit: 16)) ?? nextUp
+        return true
+    }
+
     /// Saves the resume point, then refreshes Continue Watching.
     func reportStopped(_ stream: JellyfinStream, position: TimeInterval) async {
         try? await api?.reportStopped(stream, position: position)

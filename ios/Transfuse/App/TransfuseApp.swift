@@ -50,14 +50,21 @@ struct TransfuseApp: App {
                 // Progress made on other devices shows up when you come back to the app.
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active {
-                        Task { await model.jellyfin.refresh() }
+                        Task {
+                            await model.jellyfin.refresh()
+                            await model.downloads.sync()
+                        }
                         Task {
                             await model.pinepods.sync(model.podcasts)
                             await model.announceNewEpisodes()
                         }
                     }
                 }
-                .task(id: model.jellyfin.baseURL) { await model.jellyfin.refresh() }
+                .task(id: model.jellyfin.baseURL) {
+                    model.downloads.jellyfin = model.jellyfin
+                    await model.jellyfin.refresh()
+                    await model.downloads.sync()
+                }
                 .task {
                     for await expensive in NetworkPath.expensiveUpdates() { model.jellyfin.onExpensiveNetwork = expensive }
                 }

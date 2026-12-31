@@ -103,6 +103,7 @@ struct JellyfinMovieView: View {
                     GlassButton(title: "From Start", systemImage: "backward.end") { model.playJellyfin(item, fromStart: true) }
                 }
                 GlassButton(title: "My List", systemImage: jellyfin.isFavorite(item) ? "checkmark" : "plus") { toggleFavorite() }
+                DownloadButton(item: item)
                 Menu {
                     Button { setPlayed(!item.isPlayed) } label: {
                         item.isPlayed ? Label("Mark as Unwatched", systemImage: "eye.slash") : Label("Mark as Watched", systemImage: "eye")

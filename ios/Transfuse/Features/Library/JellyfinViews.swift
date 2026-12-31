@@ -286,11 +286,14 @@ struct JellyfinSeriesView: View {
                     }
                     LazyVStack(spacing: 10) {
                         ForEach(shown) { episode in
-                            Button { model.playJellyfin(episode) } label: { episodeRow(episode) }
-                                .buttonStyle(.plain)
-                                .contextMenu {
-                                    Button { model.playJellyfin(episode, fromStart: true) } label: { Label("Play from Beginning", systemImage: "backward.end") }
-                                }
+                            HStack(spacing: 8) {
+                                Button { model.playJellyfin(episode) } label: { episodeRow(episode) }
+                                    .buttonStyle(.plain)
+                                    .contextMenu {
+                                        Button { model.playJellyfin(episode, fromStart: true) } label: { Label("Play from Beginning", systemImage: "backward.end") }
+                                    }
+                                DownloadButton(item: episode, size: 38)
+                            }
                         }
                     }
                 }

@@ -144,6 +144,12 @@ struct SleepOption: Identifiable, Hashable {
 }
 
 /// Something the video player can show.
+struct SavedSubtitle: Hashable {
+    var label: String
+    var file: URL
+    var isDefault = false
+}
+
 struct PlayableVideo: Identifiable, Hashable {
     let id = UUID()
     var title: String
@@ -179,6 +185,10 @@ struct PlayableVideo: Identifiable, Hashable {
     var jellyfin: JellyfinStream? = nil
     /// A DVR recording's id: your place in it is kept on this device.
     var recordingID: String? = nil
+    /// Playing a download: your place is kept with it and sent to Jellyfin when it can be.
+    var downloadID: String? = nil
+    /// The subtitles saved with a download.
+    var savedSubtitles: [SavedSubtitle] = []
     /// What it is (movie or episode ids), for Trakt scrobbling and OpenSubtitles.
     var identity: MediaIdentity? = nil
 }

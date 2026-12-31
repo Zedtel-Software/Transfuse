@@ -119,7 +119,8 @@ struct PlayerView: View {
             case .sleep: SleepModeSheet(episodeRemaining: untilEnd)
             case .subtitles:
                 SubtitlesSheet(title: model.showing(video).title, engine: engine, jellyfin: jellyfin, switching: switchingTracks,
-                               onAudio: chooseAudio, onSubtitle: chooseSubtitle, identity: video.identity, external: $external)
+                               onAudio: chooseAudio, onSubtitle: chooseSubtitle, identity: video.identity, external: $external,
+                               saved: video.savedSubtitles)
             case .airplay: AirPlaySheet()
             case .chapters: ChaptersSheet(chapters: video.chapters, duration: duration) { position = $0 }
             }
@@ -131,6 +132,9 @@ struct PlayerView: View {
         .onAppear {
             pip.restored = { if isPlaying { self.engine?.play(rate: speed) } }
             guard engine == nil, let url = video.url else { return }
+            if external == nil, let saved = video.savedSubtitles.first(where: \.isDefault) {
+                external = ExternalSubtitles(saved)
+            }
             let engine = PlaybackEngine(url: url, start: video.position)
             if let jellyfin { engine.subtitleOnLoad = Self.subtitleWish(for: jellyfin) }
             self.engine = engine
@@ -151,6 +155,7 @@ struct PlayerView: View {
             }
             savePlace(stoppedAt)
             engine?.stop()
+            if video.downloadID != nil { Task { await model.downloads.sync() } }
             if let session = video.liveSession { Task { await model.server.leave(session) } }
             if let stream = jellyfin {
                 Task { await model.jellyfin.reportStopped(stream, position: stoppedAt) }
@@ -180,6 +185,15 @@ struct PlayerView: View {
                 try? await Task.sleep(for: .seconds(10))
                 guard !Task.isCancelled else { return }
                 savePlace(model.sleep.ignoresProgress ? heldPosition ?? video.position : position)
+            }
+        }
+        .task(id: video.downloadID) {
+            // Saved as you go, in case the app is closed from under the player.
+            guard video.downloadID != nil else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled else { return }
+                if !model.sleep.ignoresProgress { savePlace(position) }
             }
         }
         .task(id: video.liveSession?.id) {
@@ -246,6 +260,8 @@ struct PlayerView: View {
     }
 
     private func savePlace(_ at: TimeInterval) {
+        // With "don't save my place" on, a download keeps what it had.
+        if let id = video.downloadID, !model.sleep.ignoresProgress { model.downloads.watched(id, to: at) }
         guard let id = video.recordingID else { return }
         RecordingPlaces.save(id, profile: model.activeProfile.key, name: model.profileName, position: at,
                              duration: duration, isGrowing: video.isGrowing)

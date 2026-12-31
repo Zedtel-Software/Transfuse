@@ -16,6 +16,8 @@ struct SubtitlesSheet: View {
     /// Real streams: OpenSubtitles results and files the player draws itself.
     var identity: MediaIdentity? = nil
     var external: Binding<ExternalSubtitles?>? = nil
+    /// The subtitles saved with a download.
+    var saved: [SavedSubtitle] = []
 
     @Environment(\.dismiss) private var dismiss
 
@@ -28,6 +30,21 @@ struct SubtitlesSheet: View {
                     streamTracks(engine)
                 } else {
                     Text("Nothing is playing.").font(.zed(13)).foregroundStyle(Palette.textTertiary).padding(20)
+                }
+                if let external, !saved.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        SectionHeader(title: "Downloaded Subtitles")
+                        ForEach(saved, id: \.self) { track in
+                            Button {
+                                external.wrappedValue = external.wrappedValue?.label == track.label ? nil : ExternalSubtitles(track)
+                            } label: {
+                                Label(track.label, systemImage: external.wrappedValue?.label == track.label ? "checkmark.circle.fill" : "circle")
+                                    .font(.zed(14)).foregroundStyle(Palette.textPrimary).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 20).padding(.bottom, 16)
                 }
                 if let external, jellyfin != nil || engine != nil {
                     ExternalSubtitlesSection(title: title, identity: identity, external: external)

@@ -19,6 +19,7 @@ struct ResetSection: View {
                 erasing = true
                 Task {
                     await model.server.forget(device: model.push.deviceToken)
+                    model.downloads.removeAll()
                     erase()
                 }
             }

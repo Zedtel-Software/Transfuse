@@ -548,6 +548,9 @@ final class AppModel {
         return saved?.isEmpty == false ? saved! : [firstProfile]
     }
 
+    /// Films and episodes kept on this device.
+    let downloads = Downloader()
+
     /// Push notifications from the Diffuse server.
     let push = PushNotifications.shared
 
@@ -888,8 +891,22 @@ final class AppModel {
     /// Library and Home use Jellyfin once it has something to show.
     var usesJellyfin: Bool { jellyfin.isConnected && !(jellyfin.movies.isEmpty && jellyfin.shows.isEmpty) }
 
+    /// Plays a download, with or without a server in reach.
+    func playDownload(_ record: DownloadRecord, fromStart: Bool = false) {
+        guard record.state == .done, let url = downloads.url(record) else { return }
+        playingVideo = PlayableVideo(
+            title: record.title, subtitle: record.subtitle, duration: record.runtime,
+            position: fromStart ? 0 : record.resumePosition, url: url, downloadID: record.id,
+            savedSubtitles: record.subtitles.map { SavedSubtitle(label: $0.label, file: downloads.file($0.file), isDefault: $0.isDefault) })
+    }
+
     /// Plays a Jellyfin movie or episode, resuming where it was left (unless `fromStart`).
+    /// A downloaded copy is used when there is one.
     func playJellyfin(_ item: JellyfinItem, fromStart: Bool = false) {
+        if let record = downloads.record(for: item.id, profile: activeProfile.key, isKid: isKidsMode),
+           record.state == .done, downloads.url(record) != nil {
+            return playDownload(record, fromStart: fromStart)
+        }
         guard preparingTitle == nil else { return }
         preparingTitle = item.name
         Task {

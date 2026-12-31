@@ -72,7 +72,8 @@ final class ArtworkCache: @unchecked Sendable {
     /// The address without its sign-in token, so signing in again keeps the pictures.
     private func key(_ url: URL) -> String {
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: true)
-        parts?.queryItems = parts?.queryItems?.filter { !["apikey", "api_key"].contains($0.name.lowercased()) }
+        let kept = parts?.queryItems?.filter { !["apikey", "api_key"].contains($0.name.lowercased()) }
+        parts?.queryItems = kept
         let text = parts?.string ?? url.absoluteString
         return SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
     }

@@ -36,6 +36,7 @@ struct JellyfinItem: Decodable, Identifiable, Hashable, Sendable {
         var played: Bool?
         var isFavorite: Bool?
         var unplayedItemCount: Int?
+        var lastPlayedDate: String?
     }
 
     /// `ImageTags` as a struct: dictionary keys would go through the key strategy too.
@@ -243,6 +244,19 @@ struct JellyfinQuickConnect: Decodable, Hashable, Sendable {
 /// How a stream reaches the player, for Jellyfin's playback reports.
 enum JellyfinPlayMethod: String, Codable, Hashable, Sendable {
     case directPlay = "DirectPlay", directStream = "DirectStream", transcode = "Transcode"
+}
+
+/// Where a download comes from.
+struct JellyfinDownloadPlan: Sendable {
+    struct Subtitle: Sendable {
+        var label: String
+        var url: URL
+        var isDefault: Bool
+    }
+    var url: URL
+    var isHLS: Bool
+    var mediaSourceID: String
+    var subtitles: [Subtitle]
 }
 
 /// A resolved stream plus what the playback reports need.
@@ -672,8 +686,9 @@ struct JellyfinAPI: Sendable {
             ["Container": "mp4,m4v,mov", "Type": "Video", "VideoCodec": "h264,hevc", "AudioCodec": "aac,mp3,ac3,eac3,alac,flac"],
             ["Container": "mp3,aac,m4a,m4b,flac,alac,wav", "Type": "Audio"],
         ],
+        // Fragmented MP4: Apple's HLS plays no HEVC from .ts segments.
         "TranscodingProfiles": [
-            ["Container": "ts", "Type": "Video", "VideoCodec": "h264,hevc", "AudioCodec": "aac,ac3,eac3", "Protocol": "hls",
+            ["Container": "mp4", "Type": "Video", "VideoCodec": "h264,hevc", "AudioCodec": "aac,ac3,eac3", "Protocol": "hls",
              "Context": "Streaming", "MinSegments": 2, "BreakOnNonKeyFrames": true],
             ["Container": "aac", "Type": "Audio", "AudioCodec": "aac", "Protocol": "hls", "Context": "Streaming"],
         ],
@@ -710,6 +725,36 @@ struct JellyfinAPI: Sendable {
         let info = try await playbackInfo(itemID: current.itemID, mediaSourceID: current.mediaSourceID,
                                           audioIndex: audioIndex, subtitleIndex: subtitleIndex ?? -1, allowDirect: false)
         return try stream(current.itemID, isAudio: false, name: "this video", info: info)
+    }
+
+    /// What to fetch for watching offline: the file itself when iOS plays it as it is, otherwise
+    /// the server's HLS conversion, plus every text subtitle. Pictures-as-subtitles are left out.
+    func downloadPlan(itemID: String) async throws -> JellyfinDownloadPlan {
+        let info = try await playbackInfo(itemID: itemID)
+        guard let source = info.mediaSources.first else {
+            throw ServerError(status: 404, message: "Jellyfin has no file to download.")
+        }
+        let target: URL
+        let isHLS = !source.supportsDirectPlay
+        if isHLS {
+            let converted = try await playbackInfo(itemID: itemID, mediaSourceID: source.id, subtitleIndex: -1, allowDirect: false)
+            guard let path = converted.mediaSources.first?.transcodingUrl else {
+                throw ServerError(status: 0, message: "Jellyfin can't convert this for your device.")
+            }
+            target = url(path)
+        } else {
+            var query = [URLQueryItem(name: "static", value: "true"), URLQueryItem(name: "mediaSourceId", value: source.id)]
+            if let token { query.append(URLQueryItem(name: "ApiKey", value: token)) }
+            target = url("/Videos/\(itemID)/stream", query: query)
+        }
+        let subtitles = (source.mediaStreams ?? []).filter { $0.type == "Subtitle" && $0.isTextSubtitleStream == true }.map { track in
+            JellyfinDownloadPlan.Subtitle(
+                label: track.name,
+                url: url("/Videos/\(itemID)/\(source.id)/Subtitles/\(track.index)/Stream.vtt",
+                         query: token.map { [URLQueryItem(name: "ApiKey", value: $0)] } ?? []),
+                isDefault: track.index == source.defaultSubtitleStreamIndex)
+        }
+        return JellyfinDownloadPlan(url: target, isHLS: isHLS, mediaSourceID: source.id, subtitles: subtitles)
     }
 
     private func stream(_ itemID: String, isAudio: Bool, name: String, info: JellyfinPlaybackInfo) throws -> JellyfinStream {

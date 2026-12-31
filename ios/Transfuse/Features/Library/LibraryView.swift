@@ -18,6 +18,7 @@ struct LibraryView: View {
                         jellyfinContent
                     } else {
                         if sizeClass == .compact { shelves }
+                        if sizeClass != .compact { downloadsLink.padding(.top, 100) }
                         ContentUnavailableView("No library yet", systemImage: "film.stack",
                                                description: Text("Connect Jellyfin in Settings, under Sources & Integrations."))
                             .padding(.top, 120)
@@ -38,6 +39,7 @@ struct LibraryView: View {
                 // The shelves on iPhone: recordings live with Live TV, books have no tab of their own.
                 if tab == .live { DVRView() } else { BooksView(embedded: true) }
             }
+            .navigationDestination(for: DownloadsRoute.self) { _ in DownloadsView() }
             .navigationDestination(for: JellyfinItem.self) { JellyfinItemDestination(item: $0) }
             .navigationDestination(for: JellyfinBrowse.self) { JellyfinBrowseView(browse: $0) }
             .tabChrome()
@@ -61,7 +63,11 @@ struct LibraryView: View {
             searchResults
         } else {
             if let featured { jellyfinHero(featured) } else { Color.clear.frame(height: 60) }
-            if sizeClass == .compact { shelves }
+            if sizeClass == .compact {
+                shelves
+            } else if !model.downloads.records.isEmpty {
+                downloadsLink
+            }
             if !upNext.isEmpty {
                 Rail(title: "Continue Watching", items: upNext.map { jellyfin.continueItem($0) }, spacing: 16) { item in
                     Button { play(item.jellyfinID) } label: { ContinueCard(item: item) }
@@ -201,6 +207,13 @@ struct LibraryView: View {
         }
     }
 
+    /// The iPad has no shelves, so Downloads gets a chip of its own.
+    private var downloadsLink: some View {
+        NavigationLink(value: DownloadsRoute()) { ShelfChip(title: "Downloads", systemImage: "arrow.down.circle") }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 20)
+    }
+
     /// On iPhone the Books tab is folded into Library, so it gets a shelf here.
     private var shelves: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -209,6 +222,7 @@ struct LibraryView: View {
                     NavigationLink(value: JellyfinBrowse(type: "Movie")) { ShelfChip(title: "Movies", systemImage: "film") }
                     NavigationLink(value: JellyfinBrowse(type: "Series")) { ShelfChip(title: "Shows", systemImage: "tv") }
                 }
+                NavigationLink(value: DownloadsRoute()) { ShelfChip(title: "Downloads", systemImage: "arrow.down.circle") }
                 NavigationLink(value: AppTab.live) { ShelfChip(title: "Recordings", systemImage: "record.circle") }
                 NavigationLink(value: AppTab.books) { ShelfChip(title: "Books", systemImage: "book") }
             }
@@ -217,6 +231,8 @@ struct LibraryView: View {
         }
     }
 }
+
+struct DownloadsRoute: Hashable {}
 
 struct ShelfChip: View {
     var title: String
