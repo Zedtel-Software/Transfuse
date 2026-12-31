@@ -140,6 +140,7 @@ extension ServerConnection {
         var channel = Channel(number: c.number ?? "", name: c.name, category: current?.category ?? c.group ?? "Live TV",
                        programmes: blocks, progress: progress, remaining: remaining,
                        serverID: c.id, logo: c.logo.flatMap { URL(string: $0) })
+        channel.catchupDays = c.catchupDays ?? 0
         channel.fromLibrary = c.library == true || c.source == "station" || (c.streamUrl ?? "").contains("/iptv/channel/")
         return channel
     }
@@ -168,6 +169,24 @@ extension ServerConnection {
             url: api.livePlaylistURL(for: session),
             liveSession: session
         )
+    }
+
+    /// A past programme out of the provider's archive. It plays from its start like a recording,
+    /// with the way back to the channel.
+    func watchCatchup(_ channel: Channel, title: String, from start: Date) async throws -> PlayableVideo {
+        guard let api, let id = channel.serverID else { throw ServerError(status: 0, message: "Not connected.") }
+        let session = try await api.watchLive(channelID: id, from: start)
+        var video = PlayableVideo(
+            title: title,
+            subtitle: [channel.number, channel.name, DVRFormat.when(start)].filter { !$0.isEmpty }.joined(separator: " · "),
+            duration: 1,
+            // Not 0: a playlist still being fetched would otherwise open at its newest end.
+            position: 0.5,
+            url: api.livePlaylistURL(for: session),
+            liveSession: session
+        )
+        video.followsChannel = true
+        return video
     }
 
     func keepAlive(_ session: ServerLiveSession) async throws {

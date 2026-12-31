@@ -135,6 +135,8 @@ struct ServerChannel: Decodable, Identifiable, Hashable, Sendable {
     var logo: String?
     /// The VPN exit the server fetches this channel through (nil = directly).
     var exit: String?
+    /// How many days of the provider's archive Diffuse can play (nil = none, or an older Diffuse).
+    var catchupDays: Int? = nil
 }
 
 struct ServerQuote: Decodable, Hashable, Sendable {
@@ -169,6 +171,8 @@ struct ServerLiveSession: Decodable, Identifiable, Hashable, Sendable {
     var viewers: Int
     var viewer: String?
     var playlistUrl: String
+    /// Set on a catch-up session: the past time it plays.
+    var from: Date? = nil
 }
 
 struct ServerSeries: Decodable, Identifiable, Hashable, Sendable {
@@ -584,10 +588,12 @@ struct TransfuseAPI: Sendable {
 
     /// Joins or starts the channel's live session. Answers once video is ready (can take seconds).
     /// `direct` asks for the channel's own stream, relayed: much quicker to start.
-    func watchLive(channelID: String, direct: Bool = false, rewind: Int = 0) async throws -> ServerLiveSession {
-        struct Tune: Encodable { var channelId: String; var direct: Bool?; var rewind: Int? }
+    /// `from` plays the past instead, out of the provider's archive (only for channels with
+    /// `catchupDays`: an older Diffuse would ignore it and tune live).
+    func watchLive(channelID: String, direct: Bool = false, rewind: Int = 0, from: Date? = nil) async throws -> ServerLiveSession {
+        struct Tune: Encodable { var channelId: String; var direct: Bool?; var rewind: Int?; var from: Date? }
         var tune = self.request("POST", "/live", body: try JSONEncoder.transfuse.encode(Tune(channelId: channelID, direct: direct ? true : nil,
-                                                                              rewind: rewind > 0 ? rewind : nil)))
+                                                                              rewind: rewind > 0 ? rewind : nil, from: from)))
         tune.timeoutInterval = 40
         return try JSONDecoder.transfuse.decode(ServerLiveSession.self, from: await send(tune))
     }

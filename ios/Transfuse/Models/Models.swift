@@ -79,6 +79,8 @@ struct Channel: Identifiable, Hashable {
     var logo: URL? = nil
     /// Set for channels from an IPTV playlist, which play directly.
     var streamURL: URL? = nil
+    /// Days of the provider's archive that can be played (0 = none).
+    var catchupDays = 0
 
     var now: Programme? { programmes.first(where: \.isLive) ?? programmes.first }
     /// The next programme after the one on now.

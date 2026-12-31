@@ -161,7 +161,7 @@ When connected:
 - **Export.** The server converts to MP4 / MKV / 720p, the app downloads the file, then it goes to Files, Photos or the share sheet (AirDrop).
 - **Playback.** AVPlayer streams the recording's HLS, including recordings still in progress. Comskip's commercial markers drive Smart Skip.
 - **Live TV.** The Live tab, the iPad guide, Home's On Now and Search show the server's M3U channels with the XMLTV guide, laid out by time from the current half hour. Channel logos come from the playlist.
-  - **Watch Live** tunes through the server. The player keeps the session alive and leaves it on close. Time Warp can pause and rewind to when you tuned in.
+  - **Watch Live** tunes through the server. The player keeps the session alive and leaves it on close. Time Warp can pause and rewind to when you tuned in. Where the provider keeps an archive (Diffuse says how many days), Time Warp to Start reaches the programme's start, and a channel's page lists earlier shows to play.
   - A channel that's being recorded plays from the recording and uses no extra tuner. If every tuner is busy, the app says so.
   - On the program page, **Record Series** creates a weekly rule for that slot and ● records just this airing, both on the server, with the real description and details.
 

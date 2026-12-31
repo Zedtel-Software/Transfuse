@@ -54,7 +54,7 @@ struct SettingsView: View {
                     }
                     Toggle(isOn: $timeWarp) {
                         Label("Time Warp on live TV", systemImage: "gobackward")
-                        Text("Supported on every Diffuse channel. Needs to be configured for non-Diffuse channels.")
+                        Text("Supported on every Diffuse channel. Needs to be configured for non-Diffuse channels. Where your provider keeps an archive, earlier shows can be played from a channel's page.")
                     }
                     if timeWarp {
                         Picker("Keep up to", selection: $timeWarpMinutes) {

@@ -376,6 +376,14 @@ final class AppModel {
 
     // MARK: Jellyfin music
 
+    /// Picks an audiobook or long track back up where it was left.
+    func resumeJellyfinAudio(_ item: JellyfinItem) {
+        var entry = AudioPlayer.Item(track: jellyfin.track(item), source: .jellyfin(item))
+        entry.startAt = item.resumePosition
+        audio.play([entry])
+        showsAudioPlayer = true
+    }
+
     private func queueItems(_ items: [JellyfinItem]) -> [AudioPlayer.Item] {
         items.map { AudioPlayer.Item(track: jellyfin.track($0), source: .jellyfin($0)) }
     }
@@ -817,12 +825,48 @@ final class AppModel {
     /// The channel the guide is showing, for warming its neighbours.
     var highlightedChannel: String?
 
+    /// Time Warp to a time before what was kept, out of the provider's archive. False when the
+    /// channel has none there, or it couldn't be had (`liveError` says why).
+    @discardableResult
+    func timeWarp(_ channel: Channel, title: String, from start: Date) async -> Bool {
+        guard let twin = diffuseTwin(channel), twin.catchupDays > 0,
+              start > Date.now.addingTimeInterval(-Double(twin.catchupDays) * 86400),
+              start < Date.now.addingTimeInterval(-60) else { return false }
+        do {
+            var video: PlayableVideo
+            do {
+                video = try await server.watchCatchup(twin, title: title, from: start)
+            } catch let error as ServerError where error.status == 409 && playingVideo?.liveSession != nil {
+                // Every tuner is taken, one of them by what's being left: let it go first.
+                let left = playingVideo
+                if let session = left?.liveSession { await server.leave(session) }
+                do {
+                    video = try await server.watchCatchup(twin, title: title, from: start)
+                } catch {
+                    // Still no: back to the channel.
+                    if let old = liveChannels.first(where: { $0.key == left?.channelKey }) { watchLive(old) }
+                    throw error
+                }
+            }
+            video.channelKey = channel.key
+            playingVideo = video
+            return true
+        } catch {
+            liveError = "Couldn't Time Warp to \(title). \(error.localizedDescription)"
+            return false
+        }
+    }
+
     /// Time Warp to the programme's start. A live stream can't go back past what was kept, so
-    /// this plays it from your library, remembering the channel; false when it isn't there.
+    /// this plays it from your library, or failing that the provider's archive, remembering the
+    /// channel; false when neither has it.
     func startOver(_ video: PlayableVideo) async -> Bool {
-        guard let channel = liveChannels.first(where: { $0.key == video.channelKey }), let now = channel.now,
-              let item = await libraryItem(now),
-              var file = try? await jellyfin.playable(item, fromStart: true) else { return false }
+        guard let channel = liveChannels.first(where: { $0.key == video.channelKey }), let now = channel.now else { return false }
+        guard let item = await libraryItem(now),
+              var file = try? await jellyfin.playable(item, fromStart: true) else {
+            guard let start = now.start, now.title != "No guide information" else { return false }
+            return await timeWarp(channel, title: now.title, from: start)
+        }
         file.channelKey = channel.key
         file.followsChannel = true
         file.jellyfin = nil // watching a channel doesn't mark things watched

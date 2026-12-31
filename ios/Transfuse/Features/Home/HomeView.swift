@@ -20,8 +20,26 @@ struct HomeView: View {
                         }
                     }
                     if model.hasLiveTV {
-                        Rail(title: "On Now", items: Array(model.liveChannels.prefix(5))) { channel in
+                        Rail(title: "On Now - TV", items: Array(model.liveChannels.prefix(5))) { channel in
                             Button { model.watchLive(channel) } label: { LiveCard(channel: channel) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                    if !model.radio.stations.isEmpty {
+                        Rail(title: "On Now - Radio", items: model.radio.stations) { station in
+                            Button { tune(station) } label: { StationCard(station: station) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                    if !listening.isEmpty {
+                        Rail(title: "Continue Listening", items: listening) { entry in
+                            Button { play(entry) } label: { ListeningCard(entry: entry) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                    if !model.jellyfin.topPicks.isEmpty {
+                        Rail(title: "Top Picks", items: model.jellyfin.topPicks) { item in
+                            NavigationLink(value: item) { PickCard(item: item, art: model.jellyfin.posterURL(item)) }
                                 .buttonStyle(.plain)
                         }
                     }
@@ -33,7 +51,7 @@ struct HomeView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    if !model.jellyfin.isConnected && !model.hasLiveTV {
+                    if !model.jellyfin.isConnected && !model.hasLiveTV && model.radio.stations.isEmpty && inProgress.isEmpty && listening.isEmpty && model.jellyfin.topPicks.isEmpty {
                         ContentUnavailableView("Nothing connected yet", systemImage: "play.tv",
                                                description: Text("Add your Jellyfin or Diffuse server in Settings, under Sources & Integrations."))
                             .padding(.top, 120)
@@ -44,8 +62,10 @@ struct HomeView: View {
             }
             .ignoresSafeArea(edges: .top)
             .navigationDestination(for: AudioRoute.self) { AudioDestination(route: $0) }
+            .navigationDestination(for: JellyfinItem.self) { JellyfinItemDestination(item: $0) }
             // Progress from your other devices: each time you come to Home, or pull down.
             .task { await model.jellyfin.refresh() }
+            .task(id: model.radio.stations.count) { await model.radio.findArtwork() }
             .refreshable { await model.refreshSources() }
             .tabChrome()
         }
@@ -54,6 +74,30 @@ struct HomeView: View {
     private var inProgress: [JellyfinItem] {
         let resume = model.jellyfin.continueWatching
         return resume + model.jellyfin.nextUp.filter { next in !resume.contains { $0.seriesId != nil && $0.seriesId == next.seriesId } }
+    }
+
+    /// Podcasts and Jellyfin audio left part way through.
+    private var listening: [Listening] {
+        model.podcasts.inProgress.map { episode in
+            Listening(id: "podcast:" + episode.id, title: episode.title, subtitle: model.podcasts.show(for: episode)?.title ?? "",
+                      art: episode.artwork ?? model.podcasts.show(for: episode)?.artwork,
+                      progress: model.podcasts.fraction(episode), source: .podcast(episode))
+        } + model.jellyfin.listening.map { item in
+            Listening(id: "jellyfin:" + item.id, title: item.name, subtitle: item.albumArtist ?? item.album ?? "",
+                      art: model.jellyfin.posterURL(item), progress: item.progress, source: .jellyfin(item))
+        }
+    }
+
+    private func play(_ entry: Listening) {
+        switch entry.source {
+        case .podcast(let episode): model.playPodcast(episode)
+        case .jellyfin(let item): model.resumeJellyfinAudio(item)
+        }
+    }
+
+    /// Plays a station, or pauses it if it's the one already on.
+    private func tune(_ station: WebRadioStation) {
+        if model.audio.currentRadio?.id == station.id { model.audio.toggle() } else { model.playRadio(station) }
     }
 
     @ViewBuilder private var hero: some View {
@@ -140,6 +184,76 @@ struct HeroBackdrop<Content: View>: View {
 }
 
 // MARK: - Cards
+
+/// Something part way through in Continue Listening.
+struct Listening: Identifiable {
+    enum Source {
+        case podcast(PodcastItem)
+        case jellyfin(JellyfinItem)
+    }
+    var id: String
+    var title: String
+    var subtitle: String
+    var art: URL?
+    var progress: Double
+    var source: Source
+}
+
+struct ListeningCard: View {
+    var entry: Listening
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            RemoteArtwork(url: entry.art, cornerRadius: 10)
+                .frame(width: 132, height: 132)
+                .overlay(alignment: .bottom) { ThumbnailProgress(value: entry.progress) }
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            Text(entry.title).font(.zed(12.5, .semibold)).lineLimit(1).foregroundStyle(Palette.textPrimary).padding(.top, 8)
+            Text(entry.subtitle).font(.zed(11)).lineLimit(1).foregroundStyle(Palette.textTertiary).padding(.top, 1)
+        }
+        .frame(width: 132, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A station in On Now - Radio.
+struct StationCard: View {
+    var station: WebRadioStation
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            RemoteArtwork(url: model.radio.artworkURL(station), cornerRadius: 12, hue: JellyfinConnection.hue(station.name))
+                .frame(width: 132, height: 132)
+                .overlay {
+                    if station.artwork == nil {
+                        Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 34)).foregroundStyle(.white)
+                    }
+                }
+                .overlay(alignment: .topLeading) { LiveBadge(compact: true).padding(9) }
+            Text(station.name).font(.zed(12.5, .semibold)).lineLimit(1).foregroundStyle(Palette.textPrimary).padding(.top, 8)
+            Text(station.genre).font(.zed(11)).lineLimit(1).foregroundStyle(Palette.textTertiary).padding(.top, 1)
+        }
+        .frame(width: 132, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A poster in Top Picks.
+struct PickCard: View {
+    var item: JellyfinItem
+    var art: URL?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            RemoteArtwork(url: art).frame(width: 138, height: 207)
+            Text(item.name).font(.zed(13.5, .semibold)).lineLimit(1).foregroundStyle(Palette.textPrimary).padding(.top, 9)
+            Text(item.productionYear.map(String.init) ?? "").font(.zCaption).foregroundStyle(Palette.textTertiary).padding(.top, 2)
+        }
+        .frame(width: 138, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
 
 struct LiveCard: View {
     var channel: Channel

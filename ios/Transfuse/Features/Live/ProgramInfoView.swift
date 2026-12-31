@@ -14,6 +14,8 @@ struct ProgramInfoView: View {
     private var current: Channel { model.liveChannels.first { $0.key == channel.key } ?? channel }
     private var title: String { current.now?.title ?? current.name }
     @State private var warp: TransfuseAPI.TimeWarp?
+    /// What has already been on and can still be played, newest first.
+    @State private var earlier: [ServerProgramme] = []
     private var server: ServerConnection { model.server }
     /// The guide programme on now, when the guide has one.
     private var recordable: Channel { model.diffuseTwin(current) ?? current }
@@ -36,6 +38,7 @@ struct ProgramInfoView: View {
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 26)
+                    earlierList
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
                         synopsis
@@ -43,6 +46,7 @@ struct ProgramInfoView: View {
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 20)
+                    earlierList
                 }
             }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -51,6 +55,7 @@ struct ProgramInfoView: View {
         .ignoresSafeArea(edges: .top)
         .background(Palette.background.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: recordable.catchupDays) { await loadEarlier() }
         .alert("Diffuse", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -76,6 +81,13 @@ struct ProgramInfoView: View {
             .padding(.top, 12)
             FlowLayout(spacing: 11) {
                 PrimaryButton(title: "Watch Live") { model.watchLive(current) }
+                if recordable.catchupDays > 0, let now = listing, let start = now.start {
+                    Button { timeWarp(now.title, from: start) } label: {
+                        Label("Time Warp to Start", systemImage: "backward.end").font(.zed(15, .semibold))
+                    }
+                    .buttonStyle(.glass)
+                    .disabled(working)
+                }
                 if recordable.serverID != nil {
                     Button(action: toggleSeries) {
                         HStack(spacing: 8) {
@@ -128,6 +140,60 @@ struct ProgramInfoView: View {
     private func keepTimeWarp(_ minutes: Int, _ id: String) {
         Task {
             do { warp = try await server.setTimeWarp(minutes, channelID: id) } catch { failure = error.localizedDescription }
+        }
+    }
+
+    // MARK: Catch-up
+
+    @ViewBuilder private var earlierList: some View {
+        if !earlier.isEmpty {
+            VStack(alignment: .leading, spacing: 14) {
+                SectionHeader(title: "Time Warp · Earlier on this channel")
+                GroupCard {
+                    LazyVStack(spacing: 0) {
+                        ForEach(earlier) { past in
+                            Button { timeWarp(past.title, from: past.start) } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(past.title).font(.zed(13, .semibold)).foregroundStyle(Palette.textPrimary)
+                                        Text([DVRFormat.when(past.start), past.subTitle ?? past.episode].compactMap { $0 }.joined(separator: " · "))
+                                            .font(.zCaption).foregroundStyle(Palette.textSecondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "clock.arrow.circlepath").foregroundStyle(Palette.Zedtel.goldLight)
+                                }
+                                .padding(.horizontal, 15).padding(.vertical, 10)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(working)
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 26)
+        }
+    }
+
+    private func loadEarlier() async {
+        let days = recordable.catchupDays
+        guard days > 0, let id = recordable.serverID else { earlier = []; return }
+        let now = Date.now
+        let listed = (try? await server.api?.guide(from: now.addingTimeInterval(-Double(days) * 86400), to: now, channel: id)) ?? []
+        earlier = listed.filter { $0.stop <= now && $0.start > now.addingTimeInterval(-Double(days) * 86400) }
+            .sorted { $0.start > $1.start }
+    }
+
+    private func timeWarp(_ title: String, from start: Date) {
+        working = true
+        Task {
+            defer { working = false }
+            // The player and the root show their own alerts; this page needs one too.
+            if await !model.timeWarp(current, title: title, from: start) {
+                failure = model.liveError ?? "The provider's archive doesn't go back that far."
+                model.liveError = nil
+            }
         }
     }
 

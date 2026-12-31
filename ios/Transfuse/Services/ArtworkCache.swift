@@ -24,21 +24,28 @@ final class ArtworkCache: @unchecked Sendable {
     /// The picture if it's already in memory, for drawing without a placeholder first.
     func remembered(_ url: URL) -> UIImage? { memory.object(forKey: key(url) as NSString) }
 
-    /// From memory, then the device, then the network. `fetch` is for pictures behind a sign-in.
-    func image(for url: URL, fetch: (() async -> Data?)? = nil) async -> UIImage? {
+    /// From memory, then the device, then the network. An old copy is shown straight away and
+    /// fetched again behind it. `fetch` is for pictures behind a sign-in.
+    func image(for url: URL, fetch: (@Sendable () async -> Data?)? = nil) async -> UIImage? {
         if url.isFileURL { return (try? Data(contentsOf: url)).flatMap(decode) }
         let name = key(url)
         if let image = memory.object(forKey: name as NSString) { return image }
         let file = folder.appendingPathComponent(name)
-        let saved = (try? Data(contentsOf: file)).flatMap(decode)
-        if let saved, let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
-           Date().timeIntervalSince(date) < maxAge {
+        if let saved = (try? Data(contentsOf: file)).flatMap(decode) {
+            let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            if date.map({ Date().timeIntervalSince($0) >= maxAge }) ?? true {
+                Task.detached(priority: .utility) { _ = await self.refetch(url, name, file, fetch) }
+            }
             return remember(saved, name)
         }
+        return await refetch(url, name, file, fetch)
+    }
+
+    /// Downloads a picture and keeps it. Offline, or the server said no: the old copy stays.
+    private func refetch(_ url: URL, _ name: String, _ file: URL, _ fetch: (@Sendable () async -> Data?)?) async -> UIImage? {
         let data: Data?
         if let fetch { data = await fetch() } else { data = await download(url) }
-        // Offline, or the server said no: the old copy is better than nothing.
-        guard let data, let image = decode(data) else { return saved.map { remember($0, name) } }
+        guard let data, let image = decode(data) else { return nil }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? data.write(to: file, options: .atomic)
         return remember(image, name)

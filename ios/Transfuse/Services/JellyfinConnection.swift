@@ -43,6 +43,12 @@ final class JellyfinConnection {
     private(set) var favoriteMusic: [JellyfinItem] = []
     private(set) var recentTracks: [JellyfinItem] = []
     private(set) var showCount = 0
+    /// Unwatched films and shows for Home: ones like what you watched last, then the best rated.
+    private(set) var topPicks: [JellyfinItem] = []
+    /// Audio started and not finished (audiobooks, long tracks).
+    private(set) var listening: [JellyfinItem] = []
+    /// The refresh under way and the sign-in it's for, so two callers share one.
+    @ObservationIgnored private var refreshing: (key: String, task: Task<Void, Never>)?
     /// Goes up each time Jellyfin has been told a video stopped: pages showing progress reload then.
     private(set) var stopsReported = 0
 
@@ -179,6 +185,7 @@ final class JellyfinConnection {
 
     private func signedIn(url: URL, auth: JellyfinAuthentication, info: JellyfinPublicInfo) {
         if let old = baseURL, old != url { Keychain.delete(account: Self.account(old)) }
+        if baseURL != url || userID != auth.user.id { clearLists() }
         baseURL = url
         token = auth.accessToken
         userID = auth.user.id
@@ -200,6 +207,7 @@ final class JellyfinConnection {
 
     func adopt(_ saved: SharedSources.Jellyfin) async {
         guard shared != saved, let url = URL(string: saved.url) else { return }
+        if baseURL != url || userID != saved.userID { clearLists() }
         baseURL = url
         token = saved.token
         userID = saved.userID
@@ -262,6 +270,107 @@ final class JellyfinConnection {
         userName = nil
         serverName = nil
         version = nil
+        clearLists()
+        state = .notConfigured
+    }
+
+    /// Reloads what Home and Library show. Each part appears as soon as it arrives, and a call
+    /// made while one is already running for this sign-in waits for that one.
+    func refresh() async {
+        guard let api, token != nil else { return }
+        let key = sessionKey
+        if let refreshing, refreshing.key == key { return await refreshing.task.value }
+        let task = Task { await reload(api, key) }
+        refreshing = (key, task)
+        await task.value
+        if refreshing?.task == task { refreshing = nil }
+    }
+
+    /// Who the lists belong to.
+    private var sessionKey: String { "\(baseURL?.absoluteString ?? "")|\(userID ?? "")|\(token ?? "")" }
+
+    private func reload(_ api: JellyfinAPI, _ key: String) async {
+        // Every request runs to completion: cancelling a URLSession task deadlocks on Linux Foundation.
+        let info = load(key, { try await api.publicInfo() }) {
+            self.serverName = $0.serverName
+            self.version = $0.version
+            self.state = .connected
+        }
+        let required = [
+            load(key, { try await api.views() }) { self.libraries = $0 },
+            load(key, { try await api.resume(limit: 16) }) { self.continueWatching = $0 },
+            load(key, { try await api.nextUp(limit: 16) }) { self.nextUp = $0 },
+            load(key, { try await api.latest(limit: 24) }) {
+                self.latestMovies = $0.filter { $0.type == "Movie" }
+                self.latestEpisodes = $0.filter { $0.type == "Episode" || $0.type == "Series" }
+            },
+            load(key, { try await api.items(JellyfinQuery(includeItemTypes: ["Movie"], sortBy: ["SortName"], limit: 120)) }) {
+                self.movies = $0.items
+                self.movieCount = $0.totalRecordCount ?? $0.items.count
+            },
+            load(key, { try await api.items(JellyfinQuery(includeItemTypes: ["Series"], sortBy: ["SortName"], limit: 120)) }) {
+                self.shows = $0.items
+                self.showCount = $0.totalRecordCount ?? $0.items.count
+            },
+            load(key, {
+                try await api.items(JellyfinQuery(includeItemTypes: ["MusicAlbum"], sortBy: ["DateCreated"], sortOrder: "Descending", limit: 1000))
+            }) { self.albums = $0.items },
+        ]
+        // Home can do without these: a failure leaves what was there.
+        let extras = [
+            load(key, {
+                try await api.items(JellyfinQuery(includeItemTypes: ["Movie", "Series"], sortBy: ["SortName"], limit: 500, isFavorite: true))
+            }) { self.favorites = $0.items },
+            load(key, { try await api.resume(limit: 16, mediaTypes: ["Audio"]) }) { self.listening = $0 },
+            load(key, { try await Self.picks(api) }) { self.topPicks = $0 },
+        ]
+
+        var failures: [Error] = []
+        for task in [info] + required {
+            if let error = await task.value { failures.append(error) }
+        }
+        for task in extras { _ = await task.value }
+        // Signed out or switched to someone else meanwhile.
+        guard key == sessionKey else { return }
+        if failures.contains(where: { ($0 as? ServerError)?.status == 401 }) {
+            token = nil
+            if let baseURL { Keychain.delete(account: Self.account(baseURL)) }
+            clearLists()
+            state = .signedOut
+        } else if let error = failures.first {
+            state = .offline(error.localizedDescription)
+        } else {
+            state = .connected
+        }
+    }
+
+    /// One request, put on screen as soon as it answers.
+    private func load<T: Sendable>(_ key: String, _ fetch: @escaping @Sendable () async throws -> T,
+                                   into apply: @escaping @MainActor (T) -> Void) -> Task<Error?, Never> {
+        Task {
+            do {
+                let value = try await fetch()
+                if key == sessionKey { apply(value) }
+                return nil
+            } catch {
+                return error
+            }
+        }
+    }
+
+    private nonisolated static func picks(_ api: JellyfinAPI) async throws -> [JellyfinItem] {
+        let types = ["Movie", "Series"]
+        let last = try await api.items(JellyfinQuery(includeItemTypes: ["Movie"], sortBy: ["DatePlayed"],
+                                                     sortOrder: "Descending", limit: 1, isPlayed: true)).items.first
+        var picks: [JellyfinItem] = []
+        if let last { picks = try await api.similar(itemID: last.id, limit: 12).filter { !$0.isPlayed } }
+        let rated = try await api.items(JellyfinQuery(includeItemTypes: types, sortBy: ["CommunityRating"],
+                                                      sortOrder: "Descending", limit: 24, isPlayed: false)).items
+        picks += rated.filter { item in !picks.contains { $0.id == item.id } }
+        return Array(picks.prefix(24))
+    }
+
+    private func clearLists() {
         libraries = []
         continueWatching = []
         nextUp = []
@@ -276,62 +385,10 @@ final class JellyfinConnection {
         favoriteTracks = []
         favoriteMusic = []
         recentTracks = []
+        topPicks = []
+        listening = []
         movieCount = 0
         showCount = 0
-        state = .notConfigured
-    }
-
-    /// Reloads what Home and Library show.
-    func refresh() async {
-        guard let api, token != nil else { return }
-        // Every request runs to completion (results, not throws): leaving an `async let` scope early
-        // cancels the others, and cancelling a URLSession task deadlocks on Linux Foundation.
-        async let info = Self.result { try await api.publicInfo() }
-        async let views = Self.result { try await api.views() }
-        async let resume = Self.result { try await api.resume(limit: 16) }
-        async let upNext = Self.result { try await api.nextUp(limit: 16) }
-        async let latest = Self.result { try await api.latest(limit: 24) }
-        async let movies = Self.result { try await api.items(JellyfinQuery(includeItemTypes: ["Movie"], sortBy: ["SortName"], limit: 120)) }
-        async let shows = Self.result { try await api.items(JellyfinQuery(includeItemTypes: ["Series"], sortBy: ["SortName"], limit: 120)) }
-        async let favorites = Self.result {
-            try await api.items(JellyfinQuery(includeItemTypes: ["Movie", "Series"], sortBy: ["SortName"], limit: 500, isFavorite: true))
-        }
-        async let albums = Self.result {
-            try await api.items(JellyfinQuery(includeItemTypes: ["MusicAlbum"], sortBy: ["DateCreated"], sortOrder: "Descending", limit: 1000))
-        }
-        let (server, libraries, resumeItems, nextItems, recent, moviePage, showPage, favoritePage, albumPage) =
-            await (info, views, resume, upNext, latest, movies, shows, favorites, albums)
-
-        do {
-            let s = try server.get()
-            serverName = s.serverName
-            version = s.version
-            self.libraries = try libraries.get()
-            continueWatching = try resumeItems.get()
-            nextUp = try nextItems.get()
-            let latestItems = try recent.get()
-            latestMovies = latestItems.filter { $0.type == "Movie" }
-            latestEpisodes = latestItems.filter { $0.type == "Episode" || $0.type == "Series" }
-            let moviesResult = try moviePage.get()
-            self.movies = moviesResult.items
-            movieCount = moviesResult.totalRecordCount ?? moviesResult.items.count
-            let showsResult = try showPage.get()
-            self.shows = showsResult.items
-            showCount = showsResult.totalRecordCount ?? showsResult.items.count
-            self.albums = try albumPage.get().items
-            self.favorites = (try? favoritePage.get().items) ?? []
-            state = .connected
-        } catch let error as ServerError where error.status == 401 {
-            token = nil
-            if let baseURL { Keychain.delete(account: Self.account(baseURL)) }
-            state = .signedOut
-        } catch {
-            state = .offline(error.localizedDescription)
-        }
-    }
-
-    private nonisolated static func result<T: Sendable>(_ operation: @Sendable () async throws -> T) async -> Result<T, Error> {
-        do { return .success(try await operation()) } catch { return .failure(error) }
     }
 
     // MARK: Browsing
@@ -583,7 +640,7 @@ final class JellyfinConnection {
     }
 
     func item(withID id: String) -> JellyfinItem? {
-        (continueWatching + nextUp + latestMovies + latestEpisodes + movies + shows + albums).first { $0.id == id }
+        (continueWatching + nextUp + latestMovies + latestEpisodes + movies + shows + albums + topPicks + listening).first { $0.id == id }
     }
 
     // MARK: Playback
