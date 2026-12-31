@@ -381,6 +381,58 @@ extension JSONEncoder {
     }()
 }
 
+// MARK: - Is it home?
+
+/// The home address is usually plain HTTP on a private network, and on somebody else's network
+/// that address is somebody else's machine. So before a sign-in goes there, whatever answers
+/// is asked, without one, for the server's id. An HTTPS address proves itself.
+///
+/// The id is no secret: this stops a network that doesn't know it, not one set up to
+/// imitate this server. Only HTTPS does that.
+final class HomeCheck: @unchecked Sendable {
+    static let shared = HomeCheck()
+    /// How long an answer counts. A network change ends it sooner.
+    static let trust: TimeInterval = 30
+
+    private let lock = NSLock()
+    private var home: URL?
+    private var id: String?
+    private var answered: Date?
+
+    /// The saved home address and the id of the server there; nil when there is none.
+    func protect(_ url: URL?, id: String?) {
+        lock.withLock {
+            if url != home || id != self.id { answered = nil }
+            home = url
+            self.id = id
+        }
+    }
+
+    /// The network changed: ask again.
+    func forget() {
+        lock.withLock { answered = nil }
+    }
+
+    /// Throws, as for a server that's offline, if a sign-in mustn't go to `url`.
+    func allow(_ url: URL, now: Date = Date(), ask: (URL) async -> String? = HomeCheck.serverID) async throws {
+        let (home, id, answered) = lock.withLock { (self.home, self.id, self.answered) }
+        guard let home, let id, url.scheme?.lowercased() == "http", Self.sameMachine(url, home) else { return }
+        if let answered, now.timeIntervalSince(answered) < Self.trust { return }
+        guard await ask(home) == id else {
+            throw ServerError(status: 0, message: "Your Diffuse server isn't at \(home.host() ?? "its home address") on this network.")
+        }
+        lock.withLock { if self.home == home, self.id == id { self.answered = now } }
+    }
+
+    private static func sameMachine(_ a: URL, _ b: URL) -> Bool {
+        a.host()?.lowercased() == b.host()?.lowercased() && (a.port ?? 80) == (b.port ?? 80)
+    }
+
+    static func serverID(_ url: URL) async -> String? {
+        try? await TransfuseAPI(baseURL: url).status(timeout: 3).id
+    }
+}
+
 // MARK: - Client
 
 struct TransfuseAPI: Sendable {
@@ -434,6 +486,7 @@ struct TransfuseAPI: Sendable {
     }
 
     private func send(_ request: URLRequest) async throws -> Data {
+        if token != nil, let url = request.url { try await HomeCheck.shared.allow(url) }
         let result: (Data, URLResponse)
         do {
             result = try await session.data(for: request)
@@ -698,6 +751,7 @@ struct TransfuseAPI: Sendable {
         guard let path = export.downloadUrl else { throw ServerError(status: 409, message: "The export isn't ready yet.") }
         var request = URLRequest(url: url(path))
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        if token != nil, let url = request.url { try await HomeCheck.shared.allow(url) }
         let (file, response) = try await session.download(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard status == 200 else { throw ServerError(status: status, message: "Download failed (\(status)).") }
@@ -721,14 +775,16 @@ struct TransfuseAPI: Sendable {
         events.timeoutInterval = 3600
         events.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         let session = self.session, request = events
+        let signedIn = token != nil
         return AsyncThrowingStream { continuation in
             #if canImport(FoundationNetworking)
             // swift-corelibs-foundation (Linux checks) has no URLSession.bytes.
             continuation.finish(throwing: ServerError(status: 0, message: "Event streams need Apple's URLSession."))
-            _ = (session, request)
+            _ = (session, request, signedIn)
             #else
             let task = Task {
                 do {
+                    if signedIn, let url = request.url { try await HomeCheck.shared.allow(url) }
                     let (bytes, response) = try await session.bytes(for: request)
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                     guard status == 200 else { throw ServerError(status: status, message: "Event stream refused (\(status)).") }

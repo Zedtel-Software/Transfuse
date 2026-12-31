@@ -52,7 +52,8 @@ final class ArtworkCache: @unchecked Sendable {
     }
 
     private func download(_ url: URL) async -> Data? {
-        guard let (data, response) = try? await URLSession.shared.data(from: url) else { return nil }
+        guard (try? await HomeCheck.shared.allow(url)) != nil,
+              let (data, response) = try? await URLSession.shared.data(from: url) else { return nil }
         if let status = (response as? HTTPURLResponse)?.statusCode, !(200..<300).contains(status) { return nil }
         return data
     }

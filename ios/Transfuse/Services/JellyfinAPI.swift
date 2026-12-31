@@ -438,6 +438,8 @@ struct JellyfinAPI: Sendable {
     }
 
     private func send(_ request: URLRequest) async throws -> Data {
+        // Through Diffuse, the token here is Diffuse's.
+        if let url = request.url { try await HomeCheck.shared.allow(url) }
         let result: (Data, URLResponse)
         do {
             result = try await session.data(for: request)

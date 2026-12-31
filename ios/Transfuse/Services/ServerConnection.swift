@@ -62,6 +62,7 @@ final class ServerConnection {
         if let saved = defaults.string(forKey: Self.urlKey), let url = URL(string: saved) {
             baseURL = url
             token = Keychain.read(account: url.absoluteString)
+            HomeCheck.shared.protect(url, id: defaults.string(forKey: Self.idKey))
             state = .connecting
         }
         customRemoteURL = defaults.string(forKey: Self.remoteKey).flatMap(URL.init(string:))
@@ -159,6 +160,7 @@ final class ServerConnection {
             token = api.token
             defaults.set(url.absoluteString, forKey: Self.urlKey)
             defaults.set(status.id, forKey: Self.idKey)
+            HomeCheck.shared.protect(url, id: status.id)
             if let token { Keychain.save(token, account: url.absoluteString) } else { Keychain.delete(account: url.absoluteString) }
             await refresh()
         } catch {
@@ -190,6 +192,7 @@ final class ServerConnection {
         registeredDevice = nil
         baseURL = nil
         token = nil
+        HomeCheck.shared.protect(nil, id: nil)
         status = nil
         recordings = []
         series = []
@@ -320,6 +323,7 @@ final class ServerConnection {
     /// The network changed (Wi-Fi ↔ cellular): look again for the best address.
     func networkChanged() async {
         lastHomeProbe = nil
+        HomeCheck.shared.forget()
         await refresh()
     }
 
@@ -371,6 +375,7 @@ final class ServerConnection {
         Keychain.delete(account: old.absoluteString)
         baseURL = url
         defaults.set(url.absoluteString, forKey: Self.urlKey)
+        HomeCheck.shared.protect(url, id: id)
         return true
     }
 

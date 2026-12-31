@@ -74,6 +74,7 @@ actor OPDSClient {
     }
 
     private func fetch(_ url: URL, timeout: TimeInterval) async throws -> (Data, HTTPURLResponse) {
+        if password != nil { try await HomeCheck.shared.allow(url) }
         var request = URLRequest(url: url)
         request.timeoutInterval = timeout
         request.setValue("Transfuse/0.1", forHTTPHeaderField: "User-Agent")
