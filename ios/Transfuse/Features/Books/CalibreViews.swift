@@ -106,8 +106,9 @@ struct BookArtwork: View {
             .task(id: remote ?? local) {
                 if let local, let data = try? Data(contentsOf: local) {
                     image = UIImage(data: data)
-                } else if let remote, let data = await model.calibre.image(remote) {
-                    image = UIImage(data: data)
+                } else if let remote {
+                    let calibre = model.calibre
+                    image = await ArtworkCache.shared.image(for: remote) { await calibre.image(remote) }
                 }
             }
             .accessibilityHidden(true)

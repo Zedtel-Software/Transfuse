@@ -212,7 +212,7 @@ struct ChannelTile: View {
             .frame(width: size, height: size)
             .overlay {
                 if let logo = channel.logo {
-                    AsyncImage(url: logo) { image in
+                    CachedImage(url: logo) { image in
                         image.resizable().scaledToFit().padding(size * 0.14)
                     } placeholder: {
                         caption

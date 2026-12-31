@@ -16,11 +16,7 @@ struct RemoteArtwork: View {
         ArtPlaceholder(label: url == nil ? label : nil, cornerRadius: cornerRadius, hue: hue)
             .overlay {
                 if let url {
-                    AsyncImage(url: url) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFill()
-                        }
-                    }
+                    CachedImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
                 }
             }
             .clipShape(shape)

@@ -123,9 +123,7 @@ struct HeroBackdrop<Content: View>: View {
                 .overlay { Stripes(spacing: 18) }
                 .overlay {
                     if let image {
-                        AsyncImage(url: image) { phase in
-                            if let loaded = phase.image { loaded.resizable().scaledToFill() }
-                        }
+                        CachedImage(url: image) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
                     }
                 }
                 .clipped()
@@ -151,7 +149,7 @@ struct LiveCard: View {
     /// Only when there's no picture of the programme.
     @ViewBuilder private var logo: some View {
         if let logo = channel.logo {
-            AsyncImage(url: logo) { $0.resizable().scaledToFit().padding(24) } placeholder: { Color.clear }
+            CachedImage(url: logo) { $0.resizable().scaledToFit().padding(24) } placeholder: { Color.clear }
         }
     }
 
@@ -162,7 +160,7 @@ struct LiveCard: View {
                 .overlay {
                     if let art {
                         // Guide art is often a poster: show all of it over a filled copy.
-                        AsyncImage(url: art) { image in
+                        CachedImage(url: art) { image in
                             ZStack {
                                 image.resizable().scaledToFill().frame(width: 212, height: 120).blur(radius: 18).opacity(0.6)
                                 image.resizable().scaledToFit()

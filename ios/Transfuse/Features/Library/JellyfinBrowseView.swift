@@ -42,9 +42,12 @@ struct JellyfinBrowseView: View {
     @State private var show: Show = .all
     @State private var genre: String?
     @State private var genres: [String] = []
+    /// The sort and filters `items` was loaded with.
+    @State private var loadedFilters: [String]?
 
     private static let pageSize = 60
     private var jellyfin: JellyfinConnection { model.jellyfin }
+    private var filters: [String] { [sort.rawValue, show.rawValue, genre ?? ""] }
 
     var body: some View {
         ScrollView {
@@ -94,7 +97,7 @@ struct JellyfinBrowseView: View {
         .task(id: browse) {
             genres = (try? await jellyfin.genres(of: browse.type)) ?? []
         }
-        .task(id: [sort.rawValue, show.rawValue, genre ?? ""]) {
+        .task(id: filters) {
             await reload()
         }
         .refreshable { await reload() }
@@ -130,18 +133,23 @@ struct JellyfinBrowseView: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func query(from start: Int) -> JellyfinQuery {
+    private func query(from start: Int, limit: Int = pageSize) -> JellyfinQuery {
         JellyfinQuery(includeItemTypes: [browse.type], sortBy: sort.sortBy, sortOrder: sort.descending ? "Descending" : "Ascending",
-                      limit: Self.pageSize, startIndex: start, isFavorite: show == .myList ? true : nil,
+                      limit: limit, startIndex: start, isFavorite: show == .myList ? true : nil,
                       isPlayed: show == .unwatched ? false : nil, genres: genre.map { [$0] } ?? [])
     }
 
     private func reload() async {
         loading = true
         defer { loading = false }
+        // This also runs on coming back from a title page. Fetching only the first page then would shrink the grid
+        // below the scroll position and leave the screen blank, so fetch as many as were there.
+        let wanted = filters
+        let count = wanted == loadedFilters ? max(items.count, Self.pageSize) : Self.pageSize
         do {
-            let page = try await jellyfin.browse(query(from: 0))
+            let page = try await jellyfin.browse(query(from: 0, limit: count))
             items = page.items
+            loadedFilters = wanted
             total = page.totalRecordCount ?? page.items.count
             failure = nil
         } catch {

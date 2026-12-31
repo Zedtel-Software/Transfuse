@@ -4,6 +4,7 @@ import SwiftUI
 struct SearchView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
+    @FocusState private var typing: Bool
     @State private var scope: Scope = .all
     @State private var found = Found()
     @State private var members: [MusicBrainz.Member] = []
@@ -53,6 +54,14 @@ struct SearchView: View {
             .scrollContentBackground(.hidden)
             .navigationTitle("Search")
             .searchable(text: $query, prompt: "Films, shows, music, podcasts, books")
+            .searchFocused($typing)
+            // iPad puts the field in the top corner and leaves it shut, so open it here too.
+            .task(id: model.selectedTab) {
+                guard UIDevice.current.userInterfaceIdiom == .pad, model.selectedTab == .search, query.isEmpty else { return }
+                try? await Task.sleep(for: .milliseconds(350)) // the field isn't there until the tab has settled
+                guard !Task.isCancelled else { return }
+                typing = true
+            }
             .onSubmit(of: .search) { remember(query) }
             .searchScopes($scope, activation: .onSearchPresentation) {
                 ForEach(Scope.allCases) { Text($0.rawValue).tag($0) }

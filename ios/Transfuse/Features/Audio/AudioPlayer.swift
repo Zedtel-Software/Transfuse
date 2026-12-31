@@ -529,8 +529,7 @@ final class AudioPlayer {
         guard let url else { return }
         let id = current?.id
         Task {
-            guard let loaded = try? await URLSession.shared.data(from: url), let image = UIImage(data: loaded.0),
-                  current?.id == id else { return }
+            guard let image = await ArtworkCache.shared.image(for: url), current?.id == id else { return }
             artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
             updateNowPlaying()
         }
