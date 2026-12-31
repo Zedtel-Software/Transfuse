@@ -78,7 +78,25 @@ final class PodcastLibrary {
     }
 
     /// Back to reading the feeds ourselves.
-    func releaseManaged() { managed = [] }
+    func releaseManaged() {
+        managed = []
+        dismissed = []
+    }
+
+    /// Shows unfollowed here that the sync server still lists: they stay away.
+    private var dismissed: Set<String> {
+        get { Set(defaults.stringArray(forKey: "PodcastDismissed") ?? []) }
+        set { defaults.set(Array(newValue), forKey: "PodcastDismissed") }
+    }
+
+    func isDismissed(_ feedURL: URL) -> Bool { dismissed.contains(feedURL.absoluteString) }
+
+    /// Removes shows that came from the sync server and aren't on it any more.
+    func dropManaged(notIn feeds: Set<String>) {
+        for show in shows where managed.contains(show.id) && !feeds.contains(show.feedURL.absoluteString) {
+            remove(show)
+        }
+    }
 
     // MARK: Following
 
@@ -106,12 +124,19 @@ final class PodcastLibrary {
         } else {
             shows.append(feed.show)
         }
+        dismissed.remove(feed.show.feedURL.absoluteString)
         store(feed.episodes, for: feed.show)
         saveShows()
         return feed.show
     }
 
     func unfollow(_ show: PodcastShow) {
+        if managed.contains(show.id) { dismissed.insert(show.feedURL.absoluteString) }
+        remove(show)
+    }
+
+    private func remove(_ show: PodcastShow) {
+        managed.remove(show.id)
         shows.removeAll { $0.id == show.id }
         episodesByFeed[show.id] = nil
         failures[show.id] = nil
@@ -221,13 +246,15 @@ final class PodcastLibrary {
     /// The episode's Podcasting 2.0 chapters (empty without a chapters file).
     func chapters(for episode: PodcastItem) async throws -> [PodcastChapters.Chapter] {
         guard let url = episode.chaptersURL else { return [] }
-        return try JSONDecoder().decode(PodcastChapters.self, from: try await fetch(url)).visible
+        let target = try routed(url, exit: route(for: episode))
+        return try JSONDecoder().decode(PodcastChapters.self, from: try await fetch(target)).visible
     }
 
     /// The episode's transcript as timed lines (empty without a readable one).
     func transcript(for episode: PodcastItem) async throws -> [TranscriptCue] {
         guard let transcript = episode.bestTranscript else { return [] }
-        return PodcastTranscript.parse(try await fetch(transcript.url), type: transcript.type)
+        let target = try routed(transcript.url, exit: route(for: episode))
+        return PodcastTranscript.parse(try await fetch(target), type: transcript.type)
     }
 
     // MARK: OPML

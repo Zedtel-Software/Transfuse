@@ -122,3 +122,24 @@ final class BookShelfTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: shelf.folder(for: "x").path), "nothing left behind")
     }
 }
+
+extension BookShelfTests {
+    func testRemovingKeepsYourPlace() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("shelf-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let source = try XCTUnwrap(Bundle.module.url(forResource: "salt-road", withExtension: "epub", subdirectory: "Fixtures"))
+        func add(_ shelf: BookShelf) throws -> ShelfBook {
+            let copy = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).epub")
+            try FileManager.default.copyItem(at: source, to: copy)
+            return try shelf.add(file: copy, id: "salt", title: nil, author: nil, format: "EPUB", source: nil)
+        }
+        let shelf = BookShelf(directory: dir)
+        let book = try add(shelf)
+        shelf.saveProgress(book, chapter: 1, fraction: 0.5, chapters: 3)
+        shelf.delete(book)
+        XCTAssertNil(shelf.book("salt"))
+        let again = try add(BookShelf(directory: dir))
+        XCTAssertEqual(again.chapter, 1)
+        XCTAssertEqual(again.chapterFraction, 0.5, accuracy: 0.001)
+    }
+}

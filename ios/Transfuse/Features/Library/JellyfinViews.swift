@@ -261,10 +261,7 @@ struct JellyfinSeriesView: View {
     private var jellyfin: JellyfinConnection { model.jellyfin }
     private var seasons: [Int] { Array(Set(episodes.compactMap(\.parentIndexNumber))).sorted() }
     private var shown: [JellyfinItem] { season.map { s in episodes.filter { $0.parentIndexNumber == s } } ?? episodes }
-    /// The episode to resume, else the first unwatched one.
-    private var next: JellyfinItem? {
-        episodes.first { $0.resumePosition > 0 && !$0.isPlayed } ?? episodes.first { !$0.isPlayed } ?? episodes.first
-    }
+    private var next: JellyfinItem? { JellyfinConnection.episodeToPlay(episodes) }
 
     var body: some View {
         ScrollView {
@@ -306,7 +303,8 @@ struct JellyfinSeriesView: View {
         .ignoresSafeArea(edges: .top)
         .background(Palette.background.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: series.id) {
+        // Again once the player has closed and Jellyfin knows where you got to.
+        .task(id: "\(series.id)|\(jellyfin.stopsReported)") {
             do {
                 episodes = try await jellyfin.episodes(of: series)
                 if season == nil { season = next?.parentIndexNumber ?? seasons.first }

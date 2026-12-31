@@ -35,6 +35,7 @@ final class JellyfinUnitTests: XCTestCase {
 
     func testNormalisesAddresses() {
         XCTAssertEqual(JellyfinAPI.normalise("media.local")?.absoluteString, "http://media.local:8096")
+        XCTAssertEqual(JellyfinAPI.normalise("192.168.1.20/")?.absoluteString, "http://192.168.1.20:8096")
         XCTAssertEqual(JellyfinAPI.normalise("https://jelly.example.com/")?.absoluteString, "https://jelly.example.com")
         XCTAssertEqual(JellyfinAPI.normalise("http://192.168.1.5:8096/web/#/home.html")?.absoluteString, "http://192.168.1.5:8096")
         XCTAssertEqual(JellyfinAPI.normalise("https://example.com/jellyfin")?.absoluteString, "https://example.com/jellyfin")

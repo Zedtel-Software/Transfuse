@@ -97,7 +97,7 @@ struct WebStationRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            RemoteArtwork(url: station.artwork, cornerRadius: 14, hue: JellyfinConnection.hue(station.name))
+            RemoteArtwork(url: model.radio.artworkURL(station), cornerRadius: 14, hue: JellyfinConnection.hue(station.name))
                 .frame(width: 60, height: 60)
                 .overlay { if station.artwork == nil { Image(systemName: "dot.radiowaves.left.and.right").font(.system(size: 22)).foregroundStyle(.white) } }
             VStack(alignment: .leading, spacing: 3) {
@@ -142,7 +142,7 @@ struct LiveRadioBar: View {
 
     var body: some View {
         HStack(spacing: 16) {
-            RemoteArtwork(url: station.artwork, cornerRadius: 12, hue: JellyfinConnection.hue(station.name)).frame(width: 52, height: 52)
+            RemoteArtwork(url: model.radio.artworkURL(station), cornerRadius: 12, hue: JellyfinConnection.hue(station.name)).frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     Text(station.name).font(.zed(15, .bold)).lineLimit(1)

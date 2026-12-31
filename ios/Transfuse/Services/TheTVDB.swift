@@ -228,7 +228,8 @@ final class TVDBMetadata {
                 misses.insert(key)
                 return nil
             }
-            let episode = try? await client.episode(seriesID: seriesID, airDate: Self.day(airDate, timeZone: timeZone))
+            // A failure here saves nothing, so it is asked again.
+            let episode = try await client.episode(seriesID: seriesID, airDate: Self.day(airDate, timeZone: timeZone))
             let found = TVDBMatch(seriesID: seriesID, seriesName: series.name, poster: (series.imageURL ?? series.thumbnail).flatMap(URL.init(string:)),
                                   imdbID: series.imdbID, episodeID: episode?.id, episodeName: episode?.name, season: episode?.seasonNumber,
                                   episode: episode?.number, overview: episode?.overview ?? series.overview,

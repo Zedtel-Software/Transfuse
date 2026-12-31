@@ -13,12 +13,29 @@ final class PushNotifications {
     static let events = ["started", "finished", "failed"]
 
     /// The server sends to the development (sandbox) or production APNs host to match.
-    static var environment: String {
+    /// Which one the app belongs to follows the profile it was signed with, not how it was
+    /// built: a sideloaded release build signed for development is a sandbox app.
+    static let environment: String = {
+        if let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+           let profile = try? Data(contentsOf: url), let signed = pushEnvironment(inProfile: profile) {
+            return signed
+        }
+        // No profile inside the app: it came from the App Store.
         #if DEBUG
-        "development"
+        return "development"
         #else
-        "production"
+        return "production"
         #endif
+    }()
+
+    /// The `aps-environment` entitlement in a provisioning profile (a signed wrapper around
+    /// a property list).
+    private static func pushEnvironment(inProfile data: Data) -> String? {
+        guard let start = data.range(of: Data("<?xml".utf8)), let end = data.range(of: Data("</plist>".utf8)),
+              start.lowerBound < end.upperBound,
+              let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any] else { return nil }
+        return entitlements["aps-environment"] as? String
     }
 
     private(set) var deviceToken: String?

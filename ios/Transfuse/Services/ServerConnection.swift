@@ -54,6 +54,8 @@ final class ServerConnection {
     /// Finds the server again on the network when its address changes.
     @ObservationIgnored private let discovery = ServerDiscovery()
     @ObservationIgnored private var lastRelocation: Date?
+    /// A server with this one's id, found somewhere else, that wasn't followed.
+    @ObservationIgnored private var movedTo: URL?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -144,6 +146,15 @@ final class ServerConnection {
                 }
                 api.token = try await api.login(username: username, password: password, client: UIDevice.current.name)
             }
+            // Another server: the old one's away address and notification sign-up don't apply.
+            if defaults.string(forKey: Self.idKey) != status.id {
+                customRemoteURL = nil
+                defaults.removeObject(forKey: Self.remoteKey)
+                defaults.removeObject(forKey: Self.publicKey)
+                self.status = nil
+            }
+            awayURL = nil
+            registeredDevice = nil
             baseURL = url
             token = api.token
             defaults.set(url.absoluteString, forKey: Self.urlKey)
@@ -160,6 +171,13 @@ final class ServerConnection {
         }
     }
 
+    /// Takes this device off the server's notification list and signs out, before the app
+    /// forgets how to.
+    func forget(device: String?) async {
+        if let api, let device { try? await api.deleteDevice(device) }
+        await disconnect()
+    }
+
     func disconnect() async {
         if let api, token != nil { try? await api.logout() }
         if let baseURL { Keychain.delete(account: baseURL.absoluteString) }
@@ -169,6 +187,7 @@ final class ServerConnection {
         defaults.removeObject(forKey: Self.publicKey)
         customRemoteURL = nil
         awayURL = nil
+        registeredDevice = nil
         baseURL = nil
         token = nil
         status = nil
@@ -223,7 +242,11 @@ final class ServerConnection {
     }
 
     /// Reloads everything the DVR screens show.
-    func refresh() async {
+    func refresh() async { await reload(tryingOtherRoute: true) }
+
+    /// `tryingOtherRoute` only once: when home and away both answer but reloading keeps
+    /// failing, it mustn't go back and forth for ever.
+    private func reload(tryingOtherRoute: Bool) async {
         await returnHomeIfPossible()
         guard let api else { return }
         do {
@@ -248,6 +271,7 @@ final class ServerConnection {
             // Older servers have no exits endpoint.
             exits = s.vpnExits == true ? ((try? await api.exits()) ?? exits) : []
             lastError = nil
+            movedTo = nil
             state = .connected
             if !dvrOnly { await refreshGuide() }
         } catch let error as ServerError where error.isUnauthorized {
@@ -255,7 +279,12 @@ final class ServerConnection {
         } catch {
             lastError = error.localizedDescription
             state = .offline(error.localizedDescription)
-            if await switchRoute() { await refresh() }
+            guard tryingOtherRoute else { return }
+            if await switchRoute() {
+                await reload(tryingOtherRoute: false)
+            } else if let movedTo {
+                state = .offline("Diffuse may have moved to \(movedTo.host() ?? movedTo.absoluteString). If that's yours, connect to it again.")
+            }
         }
     }
 
@@ -333,12 +362,15 @@ final class ServerConnection {
         lastRelocation = Date()
         guard let found = await discovery.find(id: id), let url = try? await ServerDiscovery.resolve(found), url != old,
               let status = try? await TransfuseAPI(baseURL: url).status(), status.id == id else { return false }
+        // Anything on the network can claim to be this server, so a signed-in device doesn't
+        // follow on its own: the sign-in would go with it.
+        guard token == nil else {
+            movedTo = url
+            return false
+        }
+        Keychain.delete(account: old.absoluteString)
         baseURL = url
         defaults.set(url.absoluteString, forKey: Self.urlKey)
-        if let token {
-            Keychain.save(token, account: url.absoluteString)
-            Keychain.delete(account: old.absoluteString)
-        }
         return true
     }
 

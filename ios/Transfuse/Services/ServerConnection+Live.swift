@@ -43,6 +43,21 @@ extension ServerConnection {
         try await api.saveProfiles(profiles)
     }
 
+    func checkPIN(_ pin: String, profile: String) async throws -> TransfuseAPI.PINAnswer {
+        guard let api else { throw ServerError(status: 0, message: "Connect Diffuse first.") }
+        return try await api.checkPIN(pin, profile: profile)
+    }
+
+    func setPIN(_ pin: String, current: String, profile: String) async throws {
+        guard let api else { throw ServerError(status: 0, message: "Connect Diffuse first.") }
+        try await api.setPIN(pin, current: current, profile: profile)
+    }
+
+    func removePIN(current: String, profile: String) async throws {
+        guard let api else { throw ServerError(status: 0, message: "Connect Diffuse first.") }
+        try await api.removePIN(current: current, profile: profile)
+    }
+
     /// nil from a Diffuse too old to have it.
     func timeWarp() async -> TransfuseAPI.TimeWarp? {
         guard let api else { return nil }

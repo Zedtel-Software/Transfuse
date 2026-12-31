@@ -88,6 +88,8 @@ struct Profile: Identifiable, Hashable, Codable {
     /// The name the Diffuse server files this profile's recordings under, once renamed.
     var serverName: String? = nil
     var id: String { name }
+    /// What its PIN and DVR places are filed under: a rename keeps it.
+    var key: String { (serverName ?? name).lowercased() }
 }
 
 struct FavoriteChannel: Identifiable, Hashable, Codable {

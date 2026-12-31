@@ -61,6 +61,10 @@ struct SettingsView: View {
                             ForEach([30, 60, 120, 240], id: \.self) { Text("\($0) minutes").tag($0) }
                         }
                     }
+                    Toggle(isOn: Bindable(model).resumesAudioAfterVideo) {
+                        Label("Resume audio after video", systemImage: "play.circle")
+                        Text("Music, radio and podcasts pause when a video starts. With this on, they carry on once it's closed.")
+                    }
                     Toggle(isOn: Bindable(model).alertsNewEpisodes) {
                         Label("New episode alerts", systemImage: "bell")
                     }
@@ -439,7 +443,7 @@ struct DevicesView: View {
 
     private func icon(_ kind: Device.Kind) -> String {
         switch kind {
-        case .device: "ipad"
+        case .device: UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
         case .remote: "appletvremote.gen4"
         case .controller: "gamecontroller"
         case .earbuds: "airpodspro"

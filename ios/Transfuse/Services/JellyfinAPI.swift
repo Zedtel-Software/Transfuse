@@ -311,6 +311,7 @@ struct JellyfinQuery: Sendable {
     /// false = unwatched only.
     var isPlayed: Bool? = nil
     var genres: [String] = []
+    var officialRatings: [String] = []
     var artistIDs: [String] = []
     var albumArtistIDs: [String] = []
     var personIDs: [String] = []
@@ -331,6 +332,7 @@ struct JellyfinQuery: Sendable {
         if let isFavorite { q.append(URLQueryItem(name: "isFavorite", value: isFavorite ? "true" : "false")) }
         if let isPlayed { q.append(URLQueryItem(name: "isPlayed", value: isPlayed ? "true" : "false")) }
         if !genres.isEmpty { q.append(URLQueryItem(name: "genres", value: genres.joined(separator: "|"))) }
+        if !officialRatings.isEmpty { q.append(URLQueryItem(name: "officialRatings", value: officialRatings.joined(separator: "|"))) }
         if !artistIDs.isEmpty { q.append(URLQueryItem(name: "artistIds", value: artistIDs.joined(separator: ","))) }
         if !albumArtistIDs.isEmpty { q.append(URLQueryItem(name: "albumArtistIds", value: albumArtistIDs.joined(separator: ","))) }
         if !personIDs.isEmpty { q.append(URLQueryItem(name: "personIds", value: personIDs.joined(separator: ","))) }
@@ -382,7 +384,7 @@ struct JellyfinAPI: Sendable {
         if !text.contains("://") { text = "http://" + text }
         guard var parts = URLComponents(string: text), let host = parts.host, !host.isEmpty,
               parts.scheme == "http" || parts.scheme == "https" else { return nil }
-        if parts.port == nil && parts.scheme == "http" && parts.path.isEmpty { parts.port = 8096 }
+        if parts.port == nil && parts.scheme == "http" && (parts.path.isEmpty || parts.path == "/") { parts.port = 8096 }
         while parts.path.hasSuffix("/") { parts.path.removeLast() }
         // People paste the web UI address ("…/web/#/home.html").
         if parts.path.hasSuffix("/web") { parts.path.removeLast(4) }
@@ -534,7 +536,7 @@ struct JellyfinAPI: Sendable {
     // MARK: Music
 
     /// Artists with albums of their own (not every featured artist).
-    func albumArtists(limit: Int = 200) async throws -> [JellyfinItem] {
+    func albumArtists(limit: Int = 1000) async throws -> [JellyfinItem] {
         let page: JellyfinItems = try await get("/Artists/AlbumArtists", query: userQuery + [
             URLQueryItem(name: "sortBy", value: "SortName"),
             URLQueryItem(name: "limit", value: String(limit)),

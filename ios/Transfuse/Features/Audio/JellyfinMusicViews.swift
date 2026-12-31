@@ -162,7 +162,7 @@ struct JellyfinArtistView: View {
                     .padding(.horizontal, 20).padding(.top, 26)
                 }
                 if !albums.isEmpty {
-                    Rail(title: "Discography", tag: "\(albums.count)", items: albums, spacing: 16) { album in
+                    Rail(title: "Discography", tag: "\(albums.count)", items: albums, spacing: 16, seeAll: true) { album in
                         NavigationLink(value: AudioRoute.jellyfinAlbum(album)) { AlbumCard(album: jellyfin.album(album), size: 132) }
                             .buttonStyle(.plain)
                     }

@@ -56,12 +56,13 @@ struct RootView: View {
         }
         .animation(.snappy, value: model.tuningChannel)
         .animation(.snappy, value: model.preparingTitle)
-        .alert("Live TV", isPresented: Binding(get: { model.liveError != nil }, set: { if !$0 { model.liveError = nil } })) {
+        // While the player is up it shows these itself.
+        .alert("Live TV", isPresented: Binding(get: { model.liveError != nil && model.playingVideo == nil }, set: { if !$0 { model.liveError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.liveError ?? "")
         }
-        .alert("Couldn't Play", isPresented: Binding(get: { model.playbackError != nil }, set: { if !$0 { model.playbackError = nil } })) {
+        .alert("Couldn't Play", isPresented: Binding(get: { model.playbackError != nil && model.playingVideo == nil }, set: { if !$0 { model.playbackError = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(model.playbackError ?? "")

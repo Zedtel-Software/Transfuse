@@ -538,6 +538,22 @@ struct TransfuseAPI: Sendable {
         _ = try await send(request("PUT", "/profiles", body: try JSONEncoder().encode(profiles)))
     }
 
+    /// `result` is "ok", "wrong", "unset" or "locked". Older servers have no such call.
+    struct PINAnswer: Decodable, Sendable { var result: String }
+    private struct PINSaved: Decodable { var saved: Bool }
+
+    func checkPIN(_ pin: String, profile: String) async throws -> PINAnswer {
+        try await call("POST", "/profiles/pin/check", body: ["profile": profile, "pin": pin])
+    }
+
+    func setPIN(_ pin: String, current: String, profile: String) async throws {
+        let _: PINSaved = try await call("PUT", "/profiles/pin", body: ["profile": profile, "pin": pin, "current": current])
+    }
+
+    func removePIN(current: String, profile: String) async throws {
+        let _: PINSaved = try await call("DELETE", "/profiles/pin", body: ["profile": profile, "current": current])
+    }
+
     /// The stations Diffuse provides; none when it has no provider set up.
     func radioStations() async throws -> [ServerStation] {
         struct Reply: Decodable { var stations: [ServerStation] }

@@ -60,6 +60,7 @@ private struct LiveBooksShelf: View {
     @Binding var showsCalibre: Bool
 
     @Environment(AppModel.self) private var model
+    @State private var removing: ShelfBook?
     @State private var selected: OPDSEntry?
 
     private var books: [ShelfBook] {
@@ -108,7 +109,7 @@ private struct LiveBooksShelf: View {
                                     Button(book.finished ? "Mark as Unread" : "Mark as Finished", systemImage: book.finished ? "arrow.uturn.backward" : "checkmark") {
                                         model.shelf.setFinished(book, !book.finished)
                                     }
-                                    Button("Remove Download", systemImage: "trash", role: .destructive) { model.shelf.delete(book) }
+                                    Button("Remove Download", systemImage: "trash", role: .destructive) { removing = book }
                                 }
                         }
                     }
@@ -117,6 +118,12 @@ private struct LiveBooksShelf: View {
             }
         }
         .sheet(item: $selected) { OPDSBookSheet(entry: $0) }
+        .confirmationDialog("Remove “\(removing?.title ?? "")”?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible, presenting: removing) { book in
+            Button("Remove Download", role: .destructive) { model.shelf.delete(book) }
+        } message: { _ in
+            Text("The book is deleted from this device. Your place is kept for if you download it again.")
+        }
     }
 
     private var caption: String {

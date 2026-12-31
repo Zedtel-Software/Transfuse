@@ -273,15 +273,21 @@ struct Rail<Item: Identifiable, Cell: View, Accessory: View>: View {
     var tag: String?
     var items: [Item]
     var spacing: CGFloat
+    /// Offers a screen with everything once there are more than the row shows.
+    var seeAll: Bool
     var accessory: Accessory
     var cell: (Item) -> Cell
 
-    init(title: String, tag: String? = nil, items: [Item], spacing: CGFloat = 14,
+    /// Every card in a row is built at once, so a row stops here.
+    private static var limit: Int { 24 }
+
+    init(title: String, tag: String? = nil, items: [Item], spacing: CGFloat = 14, seeAll: Bool = false,
          @ViewBuilder accessory: () -> Accessory, @ViewBuilder cell: @escaping (Item) -> Cell) {
         self.title = title
         self.tag = tag
         self.items = items
         self.spacing = spacing
+        self.seeAll = seeAll
         self.accessory = accessory()
         self.cell = cell
     }
@@ -291,13 +297,17 @@ struct Rail<Item: Identifiable, Cell: View, Accessory: View>: View {
             HStack {
                 SectionHeader(title: title, tag: tag)
                 accessory
+                if seeAll && items.count > Self.limit {
+                    NavigationLink("See All") { RailGrid(title: title, items: items, cell: cell) }
+                        .font(.zed(13.5, .semibold)).foregroundStyle(Palette.highlight)
+                        .accessibilityLabel("See all \(title)")
+                }
             }
             .padding(.horizontal, 20)
             ScrollView(.horizontal, showsIndicators: false) {
                 // Not lazy: a row whose height changes as cards load can set the whole page bouncing.
                 HStack(alignment: .top, spacing: spacing) {
-                    // Capped: every card here is built at once.
-                    ForEach(items.prefix(24)) { cell($0) }
+                    ForEach(items.prefix(Self.limit)) { cell($0) }
                 }
                 .padding(.horizontal, 20)
             }
@@ -307,8 +317,27 @@ struct Rail<Item: Identifiable, Cell: View, Accessory: View>: View {
 }
 
 extension Rail where Accessory == EmptyView {
-    init(title: String, tag: String? = nil, items: [Item], spacing: CGFloat = 14, @ViewBuilder cell: @escaping (Item) -> Cell) {
-        self.init(title: title, tag: tag, items: items, spacing: spacing, accessory: { EmptyView() }, cell: cell)
+    init(title: String, tag: String? = nil, items: [Item], spacing: CGFloat = 14, seeAll: Bool = false, @ViewBuilder cell: @escaping (Item) -> Cell) {
+        self.init(title: title, tag: tag, items: items, spacing: spacing, seeAll: seeAll, accessory: { EmptyView() }, cell: cell)
+    }
+}
+
+/// Everything in a row, as a grid. For cards up to 150 points wide.
+private struct RailGrid<Item: Identifiable, Cell: View>: View {
+    var title: String
+    var items: [Item]
+    var cell: (Item) -> Cell
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], alignment: .leading, spacing: 22) {
+                ForEach(items) { cell($0) }
+            }
+            .padding(20)
+        }
+        .background(Palette.background.ignoresSafeArea())
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

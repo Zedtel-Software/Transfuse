@@ -43,6 +43,8 @@ final class JellyfinConnection {
     private(set) var favoriteMusic: [JellyfinItem] = []
     private(set) var recentTracks: [JellyfinItem] = []
     private(set) var showCount = 0
+    /// Goes up each time Jellyfin has been told a video stopped: pages showing progress reload then.
+    private(set) var stopsReported = 0
 
     /// Streaming limits on Wi-Fi / Ethernet and on cellular or Low Data Mode.
     var wifiQuality: JellyfinQuality = .original {
@@ -282,10 +284,10 @@ final class JellyfinConnection {
         async let movies = Self.result { try await api.items(JellyfinQuery(includeItemTypes: ["Movie"], sortBy: ["SortName"], limit: 120)) }
         async let shows = Self.result { try await api.items(JellyfinQuery(includeItemTypes: ["Series"], sortBy: ["SortName"], limit: 120)) }
         async let favorites = Self.result {
-            try await api.items(JellyfinQuery(includeItemTypes: ["Movie", "Series"], sortBy: ["SortName"], limit: 60, isFavorite: true))
+            try await api.items(JellyfinQuery(includeItemTypes: ["Movie", "Series"], sortBy: ["SortName"], limit: 500, isFavorite: true))
         }
         async let albums = Self.result {
-            try await api.items(JellyfinQuery(includeItemTypes: ["MusicAlbum"], sortBy: ["DateCreated"], sortOrder: "Descending", limit: 60))
+            try await api.items(JellyfinQuery(includeItemTypes: ["MusicAlbum"], sortBy: ["DateCreated"], sortOrder: "Descending", limit: 1000))
         }
         let (server, libraries, resumeItems, nextItems, recent, moviePage, showPage, favoritePage, albumPage) =
             await (info, views, resume, upNext, latest, movies, shows, favorites, albums)
@@ -324,11 +326,25 @@ final class JellyfinConnection {
 
     // MARK: Browsing
 
+    /// Every film and show, or only those with one of `ratings`: all of them, not just a first page.
+    func titles(rated ratings: [String]) async throws -> [JellyfinItem] {
+        guard let api else { return [] }
+        return try await api.items(JellyfinQuery(includeItemTypes: ["Movie", "Series"], officialRatings: ratings)).items
+    }
+
     /// A series' episodes in order (season, episode).
     func episodes(of series: JellyfinItem) async throws -> [JellyfinItem] {
         guard let api else { return [] }
         return try await api.items(JellyfinQuery(parentID: series.id, includeItemTypes: ["Episode"],
                                                  sortBy: ["ParentIndexNumber", "IndexNumber", "SortName"])).items
+    }
+
+    /// What a series' Play button starts: the episode to resume, else the first unwatched one.
+    /// Specials (season 0, which sorts first) only when there's nothing else, or one is half watched.
+    nonisolated static func episodeToPlay(_ episodes: [JellyfinItem]) -> JellyfinItem? {
+        let regular = episodes.filter { $0.parentIndexNumber != 0 }
+        let pool = regular.isEmpty ? episodes : regular
+        return episodes.first { $0.resumePosition > 0 && !$0.isPlayed } ?? pool.first { !$0.isPlayed } ?? pool.first
     }
 
     func tracks(of album: JellyfinItem) async throws -> [JellyfinItem] {
@@ -666,6 +682,7 @@ final class JellyfinConnection {
     /// Saves the resume point, then refreshes Continue Watching.
     func reportStopped(_ stream: JellyfinStream, position: TimeInterval) async {
         try? await api?.reportStopped(stream, position: position)
+        stopsReported += 1
         guard let api else { return }
         continueWatching = (try? await api.resume(limit: 16)) ?? continueWatching
         nextUp = (try? await api.nextUp(limit: 16)) ?? nextUp

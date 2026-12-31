@@ -310,7 +310,10 @@ struct RetroGuideView: View {
     private func guideRow(_ row: Channel, index: Int, compact: Bool) -> some View {
         let isSelected = index == selected
         return HStack(spacing: 4) {
-            Button { withAnimation(.snappy) { selected = index } } label: {
+            Button {
+                RetroSound.blip.play()
+                withAnimation(.snappy) { selected = index }
+            } label: {
                 HStack(spacing: 9) {
                     VStack(spacing: 0) {
                         Text(row.number).font(RetroPalette.font(17)).foregroundStyle(Color(hex: 0x1A1830))
@@ -349,8 +352,10 @@ struct RetroGuideView: View {
     private func programmeCell(_ cell: Programme, row: Channel, index: Int, isSelected: Bool, compact: Bool) -> some View {
         Button {
             if isSelected {
+                RetroSound.chime.play()
                 model.watchLive(row)
             } else {
+                RetroSound.blip.play()
                 withAnimation(.snappy) { selected = index }
             }
         } label: {
@@ -373,6 +378,7 @@ struct RetroGuideView: View {
 
     private func step(_ delta: Int) {
         guard !rows.isEmpty else { return }
+        RetroSound.blip.play()
         withAnimation(.snappy) { selected = (selected + delta + rows.count) % rows.count }
     }
 
@@ -412,7 +418,7 @@ struct RetroLivePlayer: View {
     private var channel: Channel? {
         surf.first { $0.key == video.channelKey }
     }
-    private var title: String { video.title }
+    private var title: String { model.showing(video).title }
     private var flagNumber: String { channel?.number ?? "" }
     private var flagCall: String { channel?.initials ?? "" }
 
@@ -469,12 +475,6 @@ struct RetroLivePlayer: View {
         .environment(\.colorScheme, .dark)
         .sheet(item: $info) { channel in NavigationStack { ProgramInfoView(channel: channel) } }
         .sheet(isPresented: $showsRecordings) { NavigationStack { DVRView() } }
-        // The app's own alert can't appear over the player.
-        .alert("Live TV", isPresented: Binding(get: { model.liveError != nil }, set: { if !$0 { model.liveError = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(model.liveError ?? "")
-        }
     }
 
     private func startOver() {
@@ -546,7 +546,10 @@ struct RetroLivePlayer: View {
                 HStack(spacing: 8) {
                     ForEach(surf) { channel in
                         let on = channel.key == video.channelKey
-                        Button { model.watchLive(channel) } label: {
+                        Button {
+                            RetroSound.chime.play()
+                            model.watchLive(channel)
+                        } label: {
                             HStack(spacing: 10) {
                                 VStack(spacing: 0) {
                                     Text(channel.number).font(RetroPalette.font(16))

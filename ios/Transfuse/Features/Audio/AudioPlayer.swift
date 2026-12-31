@@ -139,6 +139,11 @@ final class AudioPlayer {
     @ObservationIgnored private var lastReport = Date.distantPast
     @ObservationIgnored private var loading: Task<Void, Never>?
     @ObservationIgnored private var artwork: MPMediaItemArtwork?
+    @ObservationIgnored private var sessionObservers: [NSObjectProtocol] = []
+    /// A call or alarm stopped playback that should carry on afterwards.
+    @ObservationIgnored private var resumeAfterInterruption = false
+    /// A video is open: an interruption ending mustn't start audio over it.
+    @ObservationIgnored var heldForVideo = false
 
     init() {
         player.automaticallyWaitsToMinimizeStalling = true
@@ -153,6 +158,7 @@ final class AudioPlayer {
             }
         }
         setUpRemoteCommands()
+        watchAudioSession()
         metadata.onTitle = { [weak self] title in
             MainActor.assumeIsolated {
                 guard let self, self.isLive else { return }
@@ -160,6 +166,41 @@ final class AudioPlayer {
                 self.updateNowPlaying()
             }
         }
+    }
+
+    // MARK: Calls, alarms and headphones
+
+    private func watchAudioSession() {
+        let center = NotificationCenter.default
+        sessionObservers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:))
+            let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                switch type {
+                case .began:
+                    guard self.isPlaying else { return }
+                    self.resumeAfterInterruption = true
+                    self.pause()
+                case .ended:
+                    if self.resumeAfterInterruption && options.contains(.shouldResume) && !self.heldForVideo {
+                        try? AVAudioSession.sharedInstance().setActive(true)
+                        self.play()
+                    }
+                    self.resumeAfterInterruption = false
+                default: break
+                }
+            }
+        })
+        // Headphones unplugged or a speaker gone: don't carry on out loud.
+        sessionObservers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+            guard reason == .oldDeviceUnavailable else { return }
+            MainActor.assumeIsolated {
+                guard let self, self.isPlaying else { return }
+                self.pause()
+            }
+        })
     }
 
     // MARK: Queue
@@ -246,6 +287,7 @@ final class AudioPlayer {
         titles?.cancel()
         player.replaceCurrentItem(with: nil)
         playQueue.clear()
+        isLoading = false
         position = 0
         duration = 0
         isPlaying = false
@@ -270,6 +312,10 @@ final class AudioPlayer {
     }
 
     private func load(_ i: Int) {
+        // The last song stops now, not when the next one has arrived.
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        titles?.cancel()
         playQueue.move(to: i)
         position = 0
         found = []
@@ -278,9 +324,16 @@ final class AudioPlayer {
         stream = nil
         artwork = nil
         isLoading = true
+        // Meant to play: pausing while it loads turns this off.
+        isPlaying = true
+        streamTitle = nil
         loading?.cancel()
         let item = queue[i]
+        updateNowPlaying()
         loading = Task {
+            // Nothing is playing while it loads: ask not to be suspended in the background.
+            let background = BackgroundTime()
+            defer { background.end() }
             do {
                 let url: URL
                 switch item.source {
@@ -301,12 +354,10 @@ final class AudioPlayer {
                 // Spoken word stays clear when sped up.
                 playerItem.audioTimePitchAlgorithm = .timeDomain
                 // Song titles from Icecast / SHOUTcast metadata (when the station sends them).
-                streamTitle = nil
                 let output = AVPlayerItemMetadataOutput(identifiers: nil)
                 output.setDelegate(metadata, queue: .main)
                 playerItem.add(output)
                 player.replaceCurrentItem(with: playerItem)
-                titles?.cancel()
                 if case .radio = item.source {
                     watchTitles(url)
                 } else {
@@ -317,9 +368,8 @@ final class AudioPlayer {
                     _ = await player.seek(to: CMTime(seconds: item.startAt, preferredTimescale: 600))
                     guard !Task.isCancelled, current?.id == item.id else { return }
                 }
-                player.playImmediately(atRate: Float(rate))
-                isPlaying = true
                 isLoading = false
+                if isPlaying { player.playImmediately(atRate: Float(rate)) }
                 updateNowPlaying()
                 loadArtwork(item.track.artwork)
                 if !ignoresProgress, let stream { await jellyfin?.reportStart(stream, position: 0) }
@@ -333,7 +383,7 @@ final class AudioPlayer {
     }
 
     private func tick(_ time: CMTime) {
-        guard time.isNumeric else { return }
+        guard time.isNumeric, !isLoading else { return }
         position = time.seconds
         if isPlaying, let skip = segments.first(where: {
             ($0.status == nil || $0.status == "active" || $0.status == "confirmed"
@@ -365,7 +415,8 @@ final class AudioPlayer {
     }
 
     private func savePodcastProgress(at seconds: TimeInterval? = nil) {
-        guard !ignoresProgress, let episode = currentPodcast else { return }
+        // While loading, the position isn't this episode's yet.
+        guard !ignoresProgress, !isLoading, let episode = currentPodcast else { return }
         lastPodcastSave = Date()
         onPodcastProgress?(episode, seconds ?? position, duration > 0 ? duration : nil)
     }
@@ -501,5 +552,23 @@ private final class MetadataReceiver: NSObject, AVPlayerItemMetadataOutputPushDe
             let title = value.trimmingCharacters(in: .whitespacesAndNewlines)
             if !title.isEmpty { self?.onTitle?(title) }
         }
+    }
+}
+
+/// A request to keep running in the background for a moment, given up when the system says so.
+@MainActor
+private final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init() {
+        id = UIApplication.shared.beginBackgroundTask { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }

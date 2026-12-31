@@ -124,18 +124,18 @@ struct AudioView: View {
             }
         }
         if !jellyfin.albums.isEmpty {
-            Rail(title: "Your Albums", tag: jellyfin.serverName?.uppercased(), items: jellyfin.albums, spacing: 18) { album in
+            Rail(title: "Your Albums", tag: jellyfin.serverName?.uppercased(), items: jellyfin.albums, spacing: 18, seeAll: true) { album in
                 NavigationLink(value: AudioRoute.jellyfinAlbum(album)) { AlbumCard(album: jellyfin.album(album)) }
                     .buttonStyle(.plain)
             }
         }
         if !jellyfin.artists.isEmpty {
-            Rail(title: "Artists", tag: "\(jellyfin.artists.count)", items: jellyfin.artists, spacing: 18) { artist in
+            Rail(title: "Artists", tag: "\(jellyfin.artists.count)", items: jellyfin.artists, spacing: 18, seeAll: true) { artist in
                 NavigationLink(value: AudioRoute.jellyfinArtist(artist)) { ArtistCard(artist: artist) }
                     .buttonStyle(.plain)
             }
         }
-        Rail(title: "Playlists", items: jellyfin.playlists, spacing: 16) {
+        Rail(title: "Playlists", items: jellyfin.playlists, spacing: 16, seeAll: true) {
             Button { creatingPlaylist = true } label: {
                 Label("New", systemImage: "plus").font(.zed(13.5, .semibold)).foregroundStyle(Palette.highlight)
             }
@@ -152,7 +152,7 @@ struct AudioView: View {
                 .font(.zed(13)).foregroundStyle(Palette.textTertiary).padding(.horizontal, 20).padding(.top, -12)
         }
         if !model.podcasts.shows.isEmpty {
-            Rail(title: "Podcasts", tag: "FOLLOWING", items: model.podcasts.shows, spacing: 16) { show in
+            Rail(title: "Podcasts", tag: "FOLLOWING", items: model.podcasts.shows, spacing: 16, seeAll: true) { show in
                 NavigationLink(value: PodcastRoute.show(show)) { PodcastShowCard(title: show.title, author: show.author, artwork: show.artwork) }
                     .buttonStyle(.plain)
             }

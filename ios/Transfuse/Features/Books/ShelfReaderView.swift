@@ -23,6 +23,16 @@ struct ShelfReaderView: View {
     @State private var failure: String?
     @State private var showsContents = false
     @State private var showsVolume = false
+    @State private var aside: Aside?
+    /// Chosen in Contents, and shown once that has closed.
+    @State private var fromContents: Aside?
+
+    /// A page outside the reading order.
+    private struct Aside: Identifiable {
+        var path: String
+        var fragment: String?
+        var id: String { path + "#" + (fragment ?? "") }
+    }
 
     /// Radio steps through your stations; anything else through its queue.
     private func step(_ direction: Int) {
@@ -54,7 +64,11 @@ struct ShelfReaderView: View {
                 .toolbar { readerToolbar }
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(Palette.readerPage, for: .navigationBar)
-                .sheet(isPresented: $showsContents) { contents }
+                .sheet(isPresented: $showsContents, onDismiss: {
+                    aside = fromContents
+                    fromContents = nil
+                }) { contents }
+                .sheet(item: $aside) { asidePage($0) }
         }
         .task { await open() }
     }
@@ -72,6 +86,8 @@ struct ShelfReaderView: View {
                     go(to: index, fragment: fragment)
                 } onExternal: { url in
                     openURL(url)
+                } onAside: { path, fragment in
+                    aside = Aside(path: path, fragment: fragment)
                 }
                 .ignoresSafeArea(edges: .bottom)
             } else {
@@ -87,6 +103,29 @@ struct ShelfReaderView: View {
             }
             .ignoresSafeArea(edges: .bottom)
         }
+    }
+
+    @ViewBuilder private func asidePage(_ page: Aside) -> some View {
+        NavigationStack {
+            if let epub {
+                EPUBChapterView(folder: shelf.contentFolder(book), chapters: epub.chapters.map(\.path), path: page.path,
+                                location: ReaderLocation(fragment: page.fragment), textScale: textScale) { _ in
+                } onChapter: { index, fragment in
+                    aside = nil
+                    go(to: index, fragment: fragment)
+                } onExternal: { url in
+                    openURL(url)
+                } onAside: { path, fragment in
+                    aside = Aside(path: path, fragment: fragment)
+                }
+                .id(page.id)
+                .ignoresSafeArea(edges: .bottom)
+                .background(Palette.readerPage.ignoresSafeArea())
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { CloseToolbar { aside = nil } }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 
     @ToolbarContentBuilder private var readerToolbar: some ToolbarContent {
@@ -173,6 +212,10 @@ struct ShelfReaderView: View {
                     ForEach(Array(epub.toc.enumerated()), id: \.offset) { _, item in
                         Button {
                             showsContents = false
+                            if epub.chapterIndex(for: item.path) == nil {
+                                let parts = item.target.split(separator: "#", maxSplits: 1).map(String.init)
+                                if let path = parts.first { fromContents = Aside(path: path, fragment: parts.count > 1 ? parts[1] : nil) }
+                            }
                             if let index = epub.chapterIndex(for: item.path) {
                                 let fragment = item.target.split(separator: "#", maxSplits: 1).dropFirst().first.map(String.init)
                                 go(to: index, fragment: fragment)
@@ -263,6 +306,7 @@ struct EPUBChapterView: UIViewRepresentable {
     var onScroll: (Double) -> Void
     var onChapter: (Int, String?) -> Void
     var onExternal: (URL) -> Void
+    var onAside: (String, String?) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -273,6 +317,8 @@ struct EPUBChapterView: UIViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController = controller
         configuration.dataDetectorTypes = []
+        // A book's own scripts don't run; the reader's script still does.
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = context.coordinator
         web.isOpaque = false
@@ -280,6 +326,8 @@ struct EPUBChapterView: UIViewRepresentable {
         web.scrollView.backgroundColor = UIColor(Palette.readerPage)
         web.scrollView.contentInsetAdjustmentBehavior = .always
         web.allowsLinkPreview = false
+        web.scrollView.delegate = context.coordinator
+        context.coordinator.blockNetwork(web)
         return web
     }
 
@@ -336,16 +384,33 @@ struct EPUBChapterView: UIViewRepresentable {
     """
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, UIScrollViewDelegate {
         var parent: EPUBChapterView
         private var loaded: (path: String, location: ReaderLocation)?
         var lastFraction = 0.0
 
+        /// Set once the block on network loads is in place; no chapter is shown before that.
+        private var offline = false
+
         init(_ parent: EPUBChapterView) { self.parent = parent }
+
+        /// A book is read from what's in it: pictures, styles and frames from the web aren't fetched.
+        func blockNetwork(_ web: WKWebView) {
+            let rules = #"[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^wss?://"},"action":{"type":"block"}}]"#
+            WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "reader-offline", encodedContentRuleList: rules) { [weak self, weak web] list, _ in
+                MainActor.assumeIsolated {
+                    guard let self, let web, let list else { return }
+                    web.configuration.userContentController.add(list)
+                    self.offline = true
+                    self.load(web)
+                }
+            }
+        }
 
         private var fileURL: URL { parent.folder.appendingPathComponent(parent.path) }
 
         func load(_ web: WKWebView) {
+            guard offline else { return }
             if let loaded, loaded.path == parent.path, loaded.location == parent.location { return }
             loaded = (parent.path, parent.location)
             lastFraction = parent.location.fraction
@@ -370,7 +435,10 @@ struct EPUBChapterView: UIViewRepresentable {
 
         func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
             guard let url = action.request.url else { return decisionHandler(.cancel) }
-            guard action.navigationType == .linkActivated else { return decisionHandler(.allow) }
+            // Anything but a tapped link may only show the book itself (no redirects to the web).
+            guard action.navigationType == .linkActivated else {
+                return decisionHandler(url.isFileURL || url.scheme == "about" || url.scheme == "data" ? .allow : .cancel)
+            }
             if url.isFileURL {
                 let root = parent.folder.standardizedFileURL.path + "/"
                 let path = url.standardizedFileURL.path
@@ -380,12 +448,27 @@ struct EPUBChapterView: UIViewRepresentable {
                     decisionHandler(.allow) // an anchor in this chapter
                 } else {
                     decisionHandler(.cancel)
-                    if let index = parent.chapters.firstIndex(of: archivePath) { parent.onChapter(index, url.fragment) }
+                    if let index = parent.chapters.firstIndex(of: archivePath) {
+                        parent.onChapter(index, url.fragment)
+                    } else if FileManager.default.fileExists(atPath: path) {
+                        // Not in the reading order: footnotes and the like.
+                        parent.onAside(archivePath, url.fragment)
+                    }
                 }
             } else {
                 decisionHandler(.cancel)
                 if ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "") { parent.onExternal(url) }
             }
+        }
+
+        // Reported from here too, so your place is kept whatever the page's script does.
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { report(scrollView) }
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            if !decelerate { report(scrollView) }
+        }
+
+        private func report(_ scrollView: UIScrollView) {
+            (scrollView.superview as? WKWebView)?.evaluateJavaScript("window.transfuseReport && transfuseReport();")
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {

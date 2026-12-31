@@ -73,8 +73,8 @@ jobs:
           if [ "${{ steps.jellyfin.outcome }}" = success ]; then
             export JELLYFIN_TEST_SERVER=http://127.0.0.1:8096 JELLYFIN_TEST_USER=alex JELLYFIN_TEST_PASSWORD=jelly-secret
           fi
-          swift test 2>&1 | tee checks.log | grep -E "error:|failed|Executed [0-9]+ tests" || true
-          grep -q "with 0 failures" checks.log && ! grep -q " error:" checks.log
+          set -o pipefail
+          swift test 2>&1 | tee checks.log | { grep -E "error:|failed|Executed [0-9]+ tests" || true; }
       - name: Unit and server integration tests
         run: |
           set -o pipefail

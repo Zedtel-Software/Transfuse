@@ -49,6 +49,10 @@ workflows:
           zip -qry Transfuse.ipa Payload
       - name: Start a Diffuse server with recordings
         script: ios/scripts/server-fixture.sh /tmp/diffuse-fixture
+      - name: Networking checks (ios/Checks)
+        script: |
+          cd ios/Checks
+          swift test
       - name: Unit and server tests
         script: |
           set -o pipefail

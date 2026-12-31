@@ -4,8 +4,9 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 [ -n "${DISCORD_WEBHOOK_URL:-}" ] || { echo "DISCORD_WEBHOOK_URL is not set, nothing sent"; exit 0; }
-number=$(sed -n 's/.*CURRENT_PROJECT_VERSION: *"\([0-9]*\)".*/\1/p' project.yml | head -1)
-change=$(git log -1 --format='%s (%h)')
+# A build is named by its commit, the same id the app shows in Settings.
+number=$(git rev-parse --short HEAD)
+change=$(git log -1 --format=%s)
 ipa=Transfuse.ipa
 if [ ! -s "$ipa" ]; then text="❌ **Transfuse build $number failed**, no IPA."
 elif grep -q 'TEST SUCCEEDED' test.log 2>/dev/null; then text="✅ **Transfuse build $number** is ready, tests passed."

@@ -3,16 +3,25 @@ import UserNotifications
 
 /// Puts the app back as it was when first installed. Servers keep everything of theirs.
 struct ResetSection: View {
+    @Environment(AppModel.self) private var model
     @State private var asking = false
+    @State private var erasing = false
 
     var body: some View {
         Section {
-            Button("Reset All Data", role: .destructive) { asking = true }
+            Button(erasing ? "Erasing…" : "Reset All Data", role: .destructive) { asking = true }
+                .disabled(erasing)
         } footer: {
             Text("Removes every sign-in, address, setting and download on this device. Nothing on your servers is touched.")
         }
         .alert("Erase everything on this device?", isPresented: $asking) {
-            Button("Erase and Close", role: .destructive, action: erase)
+            Button("Erase and Close", role: .destructive) {
+                erasing = true
+                Task {
+                    await model.server.forget(device: model.push.deviceToken)
+                    erase()
+                }
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This can't be undone. Transfuse closes, and starts fresh when you open it again.")

@@ -45,9 +45,26 @@ struct WhoIsWatchingView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var managing = false
+    @State private var pinRequest: PINRequest?
+    /// An adult's PIN was entered to open Manage Profiles.
+    @State private var verified = false
+
+    /// Manage Profiles, which from a kids profile takes an adult's PIN.
+    private func manage() {
+        verified = false
+        guard model.isKidsMode, let lock = model.adultLock(then: { verified = true; managing = true }) else {
+            managing = true
+            return
+        }
+        pinRequest = lock
+    }
+
+    private func choose(_ profile: Profile) {
+        if let lock = model.lock(on: profile, then: { model.use(profile) }) { pinRequest = lock }
+        else { model.use(profile) }
+    }
 
     var body: some View {
-        @Bindable var model = model
         let size: CGFloat = sizeClass == .regular ? 150 : 118
 
         VStack(spacing: 0) {
@@ -61,7 +78,7 @@ struct WhoIsWatchingView: View {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(size), spacing: sizeClass == .regular ? 44 : 30), count: sizeClass == .regular ? 5 : 2),
                       spacing: 26) {
                 ForEach(model.profiles) { profile in
-                    Button { model.choose(profile) } label: {
+                    Button { choose(profile) } label: {
                         VStack(spacing: 12) {
                             ProfileAvatar(profile: profile, size: size, selected: profile.name == model.profileName)
                             VStack(spacing: 2) {
@@ -74,7 +91,7 @@ struct WhoIsWatchingView: View {
                     .accessibilityLabel("\(profile.name), \(profile.role)\(profile.hasPIN ? ", PIN protected" : "")")
                 }
                 if model.profiles.count < 5 {
-                    Button { managing = true } label: {
+                    Button { manage() } label: {
                         VStack(spacing: 12) {
                             RoundedRectangle(cornerRadius: size * 0.2, style: .continuous)
                                 .strokeBorder(Palette.textTertiary, style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
@@ -87,7 +104,7 @@ struct WhoIsWatchingView: View {
                 }
             }
             Spacer()
-            Button { managing = true } label: {
+            Button { manage() } label: {
                 Label("Manage Profiles", systemImage: "person.2.badge.gearshape")
                     .font(.zed(14, .semibold))
                     .padding(.horizontal, 10).padding(.vertical, 5)
@@ -99,106 +116,47 @@ struct WhoIsWatchingView: View {
         .background {
             RadialGradient(colors: [Palette.heroTop, Palette.background], center: UnitPoint(x: 0.5, y: 0.12), startRadius: 20, endRadius: 600).ignoresSafeArea()
         }
-        .sheet(isPresented: $managing) { NavigationStack { ManageProfilesView() } }
-        .fullScreenCover(item: $model.pendingPINProfile) { profile in
-            PINEntryView(profile: profile)
-        }
-    }
-}
-
-/// PIN lock (design 14a): four dots and a keypad.
-struct PINEntryView: View {
-    var profile: Profile
-
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var pin = ""
-
-    private var complete: Bool { pin.count == 4 }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.font(.zed(15, .semibold)).padding(20)
-            }
-            ProfileAvatar(profile: profile, size: 88).padding(.top, 20)
-            Text(profile.name).font(.zed(22, .bold)).foregroundStyle(Palette.textPrimary).padding(.top, 18)
-            Text(complete ? "✓ Unlocked" : (pin.isEmpty ? "Enter your 4-digit PIN" : " "))
-                .font(.zed(14))
-                .foregroundStyle(complete ? Palette.success : Palette.textSecondary)
-                .frame(height: 20)
-                .padding(.top, 6)
-            HStack(spacing: 18) {
-                ForEach(0..<4, id: \.self) { i in
-                    Circle()
-                        .fill(i < pin.count ? Palette.textPrimary : .clear)
-                        .overlay(Circle().strokeBorder(i < pin.count ? Palette.textPrimary : Palette.textTertiary, lineWidth: 2))
-                        .frame(width: 16, height: 16)
-                }
-            }
-            .padding(.top, 22)
-            .accessibilityElement()
-            .accessibilityLabel("\(pin.count) of 4 digits entered")
-
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(76), spacing: 26), count: 3), spacing: 20) {
-                ForEach(["1", "2", "3", "4", "5", "6", "7", "8", "9", "clear", "0", "delete"], id: \.self) { key in
-                    keyButton(key)
-                }
-            }
-            .padding(.top, 40)
-            Spacer()
-            Label("Forgot PIN?", systemImage: "lock").font(.zed(14)).foregroundStyle(Palette.textTertiary).padding(.bottom, 34)
-        }
-        .frame(maxWidth: .infinity)
-        .background {
-            RadialGradient(colors: [Palette.heroTop, Palette.background], center: UnitPoint(x: 0.5, y: 0.12), startRadius: 20, endRadius: 600).ignoresSafeArea()
-        }
-        .onChange(of: pin) { _, value in
-            guard value.count == 4 else { return }
-            Task {
-                try? await Task.sleep(for: .milliseconds(450))
-                model.unlock(profile)
-            }
-        }
-    }
-
-    @ViewBuilder private func keyButton(_ key: String) -> some View {
-        Button {
-            switch key {
-            case "clear": pin = ""
-            case "delete": if !pin.isEmpty { pin.removeLast() }
-            default: if pin.count < 4 { pin.append(key) }
-            }
-        } label: {
-            Group {
-                switch key {
-                case "clear": Text("Clear").font(.zed(14, .semibold))
-                case "delete": Image(systemName: "delete.left").font(.system(size: 22))
-                default: Text(key).font(.zed(30, .medium))
-                }
-            }
-            .foregroundStyle(Int(key) == nil ? Palette.textSecondary : Palette.textPrimary)
-            .frame(width: 76, height: 76)
-            .background(Int(key) == nil ? Color.clear : Palette.surfaceStrong, in: Circle())
-            .overlay(Circle().strokeBorder(Int(key) == nil ? .clear : Palette.stroke, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(key == "delete" ? "Delete" : key)
+        .sheet(isPresented: $managing) { NavigationStack { ManageProfilesView(adultVerified: verified) } }
+        .pinGate($pinRequest)
     }
 }
 
 /// Settings › Profiles (design 13a iPad) and Switch Profile (iPhone).
 struct ManageProfilesView: View {
+    /// An adult's PIN was just entered to get here.
+    var adultVerified = false
+
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var kidsLimits = true
     @State private var editing: Profile?
+    @State private var pinRequest: PINRequest?
+    @State private var unlocked = false
 
-    var body: some View {
+    private func choose(_ profile: Profile) {
+        if let lock = model.lock(on: profile, adultVerified: adultVerified || unlocked, then: { model.use(profile) }) { pinRequest = lock }
+        else { model.use(profile) }
+    }
+
+    @ViewBuilder var body: some View {
+        // From Settings on a kids profile, the list is behind an adult's PIN too.
+        if model.isKidsMode && !adultVerified && !unlocked && !model.adults.isEmpty {
+            ContentUnavailableView {
+                Label("Profiles are locked", systemImage: "lock")
+            } actions: {
+                Button("Enter an adult's PIN") { pinRequest = model.adultLock { unlocked = true } }
+            }
+            .background(Palette.background.ignoresSafeArea())
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .pinGate($pinRequest)
+        } else {
+            list
+        }
+    }
+
+    private var list: some View {
         @Bindable var model = model
 
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(spacing: 12) {
                     Text("Signed in as").font(.zed(13)).foregroundStyle(Palette.textSecondary)
@@ -216,7 +174,7 @@ struct ManageProfilesView: View {
                 Eyebrow(text: "Switch to", size: 10.5).padding(.top, 8)
                 ForEach(model.profiles) { profile in
                     HStack(spacing: 16) {
-                        Button { model.choose(profile) } label: {
+                        Button { choose(profile) } label: {
                             HStack(spacing: 16) {
                                 ProfileAvatar(profile: profile, size: 52)
                                 VStack(alignment: .leading, spacing: 3) {
@@ -246,7 +204,7 @@ struct ManageProfilesView: View {
                 if model.profiles.count < 5 {
                     Button {
                         var number = 1
-                        while model.profiles.contains(where: { $0.name == (number == 1 ? "Guest" : "Guest \(number)") }) { number += 1 }
+                        while model.profiles.contains(where: { model.isTaken(number == 1 ? "Guest" : "Guest \(number)", by: $0) }) { number += 1 }
                         let guest = Profile(name: number == 1 ? "Guest" : "Guest \(number)", role: "Standard", hue: 300, isKid: false, hasPIN: false)
                         model.profiles.append(guest)
                         editing = guest
@@ -277,8 +235,15 @@ struct ManageProfilesView: View {
                         }
                     }
                     .padding(.horizontal, 18).padding(.vertical, 15)
+                    if model.activeProfile.hasPIN {
+                        Divider()
+                        Button("Change PIN") { pinRequest = PINRequest(kind: .change, profiles: [model.activeProfile]) }
+                            .font(.zed(15, .semibold))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 18).padding(.vertical, 15)
+                    }
                     Divider()
-                    Toggle(isOn: $kidsLimits) {
+                    Toggle(isOn: $model.kidsLimits) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Kids mode content limits").font(.zed(15, .semibold))
                             Text("Hide live news & TV-MA titles for kids profiles").font(.zed(12.5)).foregroundStyle(Palette.textSecondary)
@@ -297,9 +262,7 @@ struct ManageProfilesView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
         }
-        .fullScreenCover(item: $model.pendingPINProfile) { profile in
-            PINEntryView(profile: profile)
-        }
+        .pinGate($pinRequest)
         .sheet(item: $editing) { ProfileEditor(original: $0) }
     }
 
@@ -307,7 +270,8 @@ struct ManageProfilesView: View {
         Binding(
             get: { model.activeProfile.hasPIN },
             set: { on in
-                if let index = model.profiles.firstIndex(where: { $0.name == model.profileName }) { model.profiles[index].hasPIN = on }
+                // The switch moves once the PIN has been chosen or entered.
+                pinRequest = PINRequest(kind: on ? .create : .remove, profiles: [model.activeProfile])
             }
         )
     }
@@ -321,7 +285,8 @@ private struct ProfileEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var draft: Profile
     @State private var picked: PhotosPickerItem?
-    @State private var taken = false
+    @State private var problem: String?
+    @State private var pinRequest: PINRequest?
 
     init(original: Profile) {
         self.original = original
@@ -347,12 +312,15 @@ private struct ProfileEditor: View {
                 } header: {
                     Text("Name")
                 } footer: {
-                    if taken { Text("Another profile already has that name.").foregroundStyle(Palette.live) }
+                    if let problem { Text(problem).foregroundStyle(Palette.live) }
                 }
                 Section {
                     Toggle("Kids Profile", isOn: $draft.isKid)
+                        .disabled(model.isLastAdult(original))
+                } footer: {
+                    if model.isLastAdult(original) { Text("One profile has to stay an adult.") }
                 }
-                if model.profiles.count > 1 {
+                if model.profiles.count > 1 && !model.isLastAdult(original) {
                     Section {
                         Button("Delete Profile", role: .destructive) { model.delete(original); dismiss() }
                     }
@@ -363,9 +331,7 @@ private struct ProfileEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        if model.save(draft, replacing: original) { dismiss() } else { taken = true }
-                    }
+                    Button("Save") { save() }
                     .disabled(draft.name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
@@ -373,6 +339,29 @@ private struct ProfileEditor: View {
                 guard let data = try? await picked?.loadTransferable(type: Data.self), let image = UIImage(data: data) else { return }
                 draft.photo = Self.thumbnail(image)
             }
+            .pinGate($pinRequest)
+        }
+    }
+
+    private func save() {
+        let others = model.adults.filter { $0.id != original.id }
+        // A new kids profile needs an adult who can get out of it.
+        if draft.isKid && !original.isKid, let adult = others.first, !others.contains(where: \.hasPIN) {
+            pinRequest = PINRequest(kind: .create, profiles: [adult],
+                                    reason: "Kids mode needs an adult's PIN, so it can't be left without one.", done: { store() })
+            return
+        }
+        store()
+    }
+
+    private func store() {
+        // The PIN switch may have moved while this was open.
+        draft.hasPIN = model.profiles.first { $0.id == original.id }?.hasPIN ?? draft.hasPIN
+        if model.save(draft, replacing: original) {
+            if draft.isKid && model.isKidsMode { model.showsSettings = false }
+            dismiss()
+        } else {
+            problem = "Another profile already has that name."
         }
     }
 
@@ -389,23 +378,39 @@ private struct ProfileEditor: View {
     }
 }
 
-/// Kids library (design 14a): only what Jellyfin rates for children.
+/// Kids library (design 14a). With the content limits on, only what Jellyfin rates for
+/// children; off, the whole library and live TV. Settings stay out of reach either way.
 struct KidsHomeView: View {
     @Environment(AppModel.self) private var model
 
-    private static let ratings: Set<String> = ["G", "TV-Y", "TV-Y7", "TV-G"]
+    private static let ratings = ["G", "TV-Y", "TV-Y7", "TV-G"]
 
-    private var titles: [JellyfinItem] {
-        (model.jellyfin.movies + model.jellyfin.shows).filter { Self.ratings.contains($0.officialRating ?? "") }
-    }
+    @State private var titles: [JellyfinItem] = []
+    @State private var loading = true
+    @State private var failure: String?
 
     var body: some View {
         NavigationStack {
             ScrollView {
+                if !model.kidsLimits && model.hasLiveTV {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(model.liveChannels, id: \.key) { channel in
+                                Button(channel.name) { model.watchLive(channel) }.buttonStyle(.glass)
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                    }
+                    .padding(.top, 12)
+                }
                 if titles.isEmpty {
-                    ContentUnavailableView("Nothing for kids yet", systemImage: "face.smiling",
-                                           description: Text("Films and shows rated G, TV-Y, TV-Y7 or TV-G in Jellyfin show up here."))
-                        .padding(.top, 120)
+                    if loading {
+                        ProgressView().padding(.top, 120)
+                    } else {
+                        ContentUnavailableView("Nothing for kids yet", systemImage: "face.smiling",
+                                               description: Text(failure ?? "Films and shows rated G, TV-Y, TV-Y7 or TV-G in Jellyfin show up here."))
+                            .padding(.top, 120)
+                    }
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 16)], alignment: .leading, spacing: 18) {
                         ForEach(titles) { item in
@@ -427,6 +432,19 @@ struct KidsHomeView: View {
                         .accessibilityLabel("Switch profile")
                 }
             }
+            .task(id: [model.kidsLimits, model.jellyfin.isConnected]) { await load() }
+        }
+    }
+
+    private func load() async {
+        loading = true
+        defer { loading = false }
+        failure = nil
+        do {
+            titles = try await model.jellyfin.titles(rated: model.kidsLimits ? Self.ratings : [])
+        } catch {
+            titles = []
+            failure = "Couldn't load the library. \(error.localizedDescription)"
         }
     }
 }

@@ -28,3 +28,16 @@ final class PinePodsTests: XCTestCase {
         XCTAssertEqual(e.isYoutube, false)
     }
 }
+
+extension PinePodsTests {
+    func testWhoeverChangedPlayedWins() {
+        // Marked unplayed here.
+        XCTAssertFalse(PinePodsAPI.played(local: false, remote: true, agreed: true))
+        // Started again elsewhere: this device's "played" doesn't override it.
+        XCTAssertFalse(PinePodsAPI.played(local: true, remote: false, agreed: true))
+        // Finished on either side.
+        XCTAssertTrue(PinePodsAPI.played(local: true, remote: false, agreed: false))
+        XCTAssertTrue(PinePodsAPI.played(local: false, remote: true, agreed: false))
+        XCTAssertTrue(PinePodsAPI.played(local: false, remote: true, agreed: nil))
+    }
+}

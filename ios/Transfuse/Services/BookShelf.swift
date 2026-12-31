@@ -81,16 +81,41 @@ final class BookShelf {
             try? FileManager.default.removeItem(at: folder)
             throw error
         }
+        if let before = self.book(id) ?? removed[id] {
+            book.lastReadAt = before.lastReadAt
+            book.chapter = before.chapter
+            book.chapterFraction = before.chapterFraction
+            book.chapterTitle = before.chapterTitle
+            book.progress = before.progress
+            book.finished = before.finished
+            removed[id] = nil
+        }
         books.removeAll { $0.id == id }
         books.append(book)
         save()
         return book
     }
 
+    /// Removes the file from this device; your place is remembered for if it comes back.
     func delete(_ book: ShelfBook) {
+        if let saved = self.book(book.id), saved.lastReadAt != nil || saved.finished { removed[saved.id] = saved }
         try? FileManager.default.removeItem(at: folder(for: book.id))
         books.removeAll { $0.id == book.id }
         save()
+    }
+
+    private var removedURL: URL { directory.appendingPathComponent("removed.json") }
+
+    /// Where you were in books that have been removed, by id.
+    private var removed: [String: ShelfBook] {
+        get {
+            guard let data = try? Data(contentsOf: removedURL) else { return [:] }
+            return (try? JSONDecoder.shelf.decode([String: ShelfBook].self, from: data)) ?? [:]
+        }
+        set {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            if let data = try? JSONEncoder.shelf.encode(newValue) { try? data.write(to: removedURL, options: .atomic) }
+        }
     }
 
     // MARK: Files

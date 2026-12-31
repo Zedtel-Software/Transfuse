@@ -34,7 +34,10 @@ struct LibraryView: View {
                 results = (try? await jellyfin.search(query)) ?? []
             }
             .refreshable { await jellyfin.refresh() }
-            .navigationDestination(for: AppTab.self) { _ in BooksView(embedded: true) }
+            .navigationDestination(for: AppTab.self) { tab in
+                // The shelves on iPhone: recordings live with Live TV, books have no tab of their own.
+                if tab == .live { DVRView() } else { BooksView(embedded: true) }
+            }
             .navigationDestination(for: JellyfinItem.self) { JellyfinItemDestination(item: $0) }
             .navigationDestination(for: JellyfinBrowse.self) { JellyfinBrowseView(browse: $0) }
             .tabChrome()
@@ -66,7 +69,7 @@ struct LibraryView: View {
                 }
             }
             if !jellyfin.favorites.isEmpty {
-                Rail(title: "My List", items: jellyfin.favorites, spacing: 16) { item in
+                Rail(title: "My List", items: jellyfin.favorites, spacing: 16, seeAll: true) { item in
                     if item.type == "Series" || item.type == "Movie" {
                         NavigationLink(value: item) { PosterCard(movie: jellyfin.movie(item)) }
                             .buttonStyle(.plain)
@@ -202,14 +205,14 @@ struct LibraryView: View {
     private var shelves: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ShelfChip(title: "Movies", systemImage: "film", selected: true)
-                ShelfChip(title: "Shows", systemImage: "tv")
-                ShelfChip(title: "Recordings", systemImage: "record.circle")
-                NavigationLink(value: AppTab.books) {
-                    ShelfChip(title: "Books", systemImage: "book")
+                if model.usesJellyfin {
+                    NavigationLink(value: JellyfinBrowse(type: "Movie")) { ShelfChip(title: "Movies", systemImage: "film") }
+                    NavigationLink(value: JellyfinBrowse(type: "Series")) { ShelfChip(title: "Shows", systemImage: "tv") }
                 }
-                .buttonStyle(.plain)
+                NavigationLink(value: AppTab.live) { ShelfChip(title: "Recordings", systemImage: "record.circle") }
+                NavigationLink(value: AppTab.books) { ShelfChip(title: "Books", systemImage: "book") }
             }
+            .buttonStyle(.plain)
             .padding(.horizontal, 20)
         }
     }

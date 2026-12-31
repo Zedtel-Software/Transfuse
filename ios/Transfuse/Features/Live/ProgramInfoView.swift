@@ -10,14 +10,16 @@ struct ProgramInfoView: View {
     @State private var working = false
     @State private var failure: String?
 
-    private var title: String { channel.now?.title ?? channel.name }
+    /// The channel as the guide has it now; `channel` is how it was when the page opened.
+    private var current: Channel { model.liveChannels.first { $0.key == channel.key } ?? channel }
+    private var title: String { current.now?.title ?? current.name }
     @State private var warp: TransfuseAPI.TimeWarp?
     private var server: ServerConnection { model.server }
     /// The guide programme on now, when the guide has one.
-    private var recordable: Channel { model.diffuseTwin(channel) ?? channel }
+    private var recordable: Channel { model.diffuseTwin(current) ?? current }
     private var programme: Programme? { recordable.now?.serverID != nil ? recordable.now : nil }
     /// What's on, from either source (only a server's programme can be recorded).
-    private var listing: Programme? { channel.now?.start != nil ? channel.now : nil }
+    private var listing: Programme? { current.now?.start != nil ? current.now : nil }
     private var seriesRule: ServerSeries? { programme.flatMap { server.series(for: $0, on: recordable) } }
     private var episodeRecording: ServerRecording? { programme?.serverID.flatMap { server.recordingForProgramme($0) } }
     private var isRecording: Bool { seriesRule != nil }
@@ -60,7 +62,7 @@ struct ProgramInfoView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 11) {
                 LiveBadge()
-                Text(channel.label).font(.zed(14, .semibold)).foregroundStyle(Palette.textSecondary)
+                Text(current.label).font(.zed(14, .semibold)).foregroundStyle(Palette.textSecondary)
                 Text(listing?.time ?? "").font(.zed(13)).foregroundStyle(Palette.textTertiary)
             }
             .padding(.bottom, 12)
@@ -73,7 +75,7 @@ struct ProgramInfoView: View {
             }
             .padding(.top, 12)
             FlowLayout(spacing: 11) {
-                PrimaryButton(title: "Watch Live") { model.watchLive(channel) }
+                PrimaryButton(title: "Watch Live") { model.watchLive(current) }
                 if recordable.serverID != nil {
                     Button(action: toggleSeries) {
                         HStack(spacing: 8) {
@@ -168,14 +170,14 @@ struct ProgramInfoView: View {
     }
 
     private var detailRows: [(key: String, value: String)] {
-        var rows: [(key: String, value: String)] = [("Channel", channel.label)]
+        var rows: [(key: String, value: String)] = [("Channel", current.label)]
         if let programme = listing, let start = programme.start {
             rows.append(("Airs", "\(DVRFormat.when(start)) – \(programme.time.components(separatedBy: " – ").last ?? "")"))
             if let stop = programme.stop { rows.append(("Runtime", DVRFormat.duration(stop.timeIntervalSince(start)))) }
         }
         if let category = listing?.category { rows.append(("Genre", category)) }
         if let subtitle = listing?.subtitle { rows.append(("Episode", subtitle)) }
-        if let next = channel.next { rows.append(("Up next", "\(next.title) · \(next.time.components(separatedBy: " – ").first ?? "")")) }
+        if let next = current.next { rows.append(("Up next", "\(next.title) · \(next.time.components(separatedBy: " – ").first ?? "")")) }
         if let rule = seriesRule { rows.append(("Series rule", "Every \(rule.weekdays.map { Calendar.current.weekdaySymbols[$0] }.formatted()) at \(rule.startLocal)")) }
         return rows
     }

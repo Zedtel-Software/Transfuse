@@ -66,7 +66,7 @@ struct PodcastsSection: View {
                 }
                 .padding(.horizontal, 20)
             } else {
-                Rail(title: "Following", tag: "\(library.shows.count)", items: library.shows, spacing: 16) { show in
+                Rail(title: "Following", tag: "\(library.shows.count)", items: library.shows, spacing: 16, seeAll: true) { show in
                     NavigationLink(value: PodcastRoute.show(show)) { PodcastShowCard(title: show.title, author: show.author, artwork: show.artwork) }
                         .buttonStyle(.plain)
                 }
@@ -152,7 +152,8 @@ struct PodcastEpisodeRow: View {
                             .overlay(Circle().strokeBorder(Palette.textTertiary, lineWidth: 1.5))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(playing && model.audio.isPlaying ? "Pause" : "Play \(episode.title)")
+                    // The whole row is the button for VoiceOver.
+                    .accessibilityHidden(true)
                     Text(timeText).font(.zed(11.5)).monospacedDigit().foregroundStyle(Palette.textSecondary)
                     if library.fraction(episode) > 0 {
                         ProgressTrack(value: library.fraction(episode), height: 3).frame(maxWidth: 70)
@@ -172,6 +173,10 @@ struct PodcastEpisodeRow: View {
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(playing ? Palette.accent.opacity(0.5) : Palette.stroke, lineWidth: 1))
         .contentShape(Rectangle())
         .onTapGesture { play() }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(playing && model.audio.isPlaying ? "Pauses" : "Plays the episode")
+        .accessibilityAction { play() }
         .contextMenu {
             Button { model.queuePodcastNext(episode) } label: { Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") }
             Button { model.queuePodcastLater(episode) } label: { Label("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") }

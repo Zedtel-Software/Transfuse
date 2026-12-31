@@ -65,7 +65,8 @@ struct TransfuseApp: App {
                 .task(id: model.calibre.baseURL) { await model.calibre.refresh() }
                 .task { await model.push.resume() }
                 .task(id: PushSync(token: model.push.deviceToken, on: model.push.isOn, events: model.push.chosenEvents,
-                                   profile: model.activeProfile.serverName ?? model.profileName, connected: model.server.isConnected)) {
+                                   profile: model.activeProfile.serverName ?? model.profileName, connected: model.server.isConnected,
+                                   server: model.server.baseURL)) {
                     await model.server.syncPush(token: model.push.deviceToken, on: model.push.isOn,
                                                 events: model.push.chosenEvents, profile: model.activeProfile.serverName ?? model.profileName)
                 }
@@ -87,6 +88,7 @@ private struct PushSync: Equatable {
     var events: Set<String>
     var profile: String
     var connected: Bool
+    var server: URL?
 }
 
 /// The sleep timer and the shared sources, kept out of the long chain above.

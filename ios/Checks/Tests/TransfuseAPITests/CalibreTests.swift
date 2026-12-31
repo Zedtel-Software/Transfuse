@@ -140,3 +140,14 @@ final class CalibreIntegrationTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
     }
 }
+
+final class CalibreHostTests: XCTestCase {
+    func testSignInStaysAtTheLibrary() {
+        func own(_ url: String, _ library: String) -> Bool { OPDSClient.isOwn(URL(string: url)!, of: URL(string: library)!) }
+        XCTAssertTrue(own("http://books.local:8080/get/1", "http://books.local:8080/opds"))
+        XCTAssertTrue(own("https://Books.example/cover", "http://books.example/opds"))
+        XCTAssertFalse(own("http://elsewhere.example/cover", "http://books.local:8080/opds"))
+        XCTAssertFalse(own("http://books.local:9000/cover", "http://books.local:8080/opds"))
+        XCTAssertFalse(own("http://books.example/cover", "https://books.example/opds"))
+    }
+}

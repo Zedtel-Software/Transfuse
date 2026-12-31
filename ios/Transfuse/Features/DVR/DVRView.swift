@@ -14,6 +14,7 @@ struct DVRView: View {
     @State private var failure: String?
     /// A recording you're part way through: resume it or start over?
     @State private var resuming: ServerRecording?
+    @State private var deleting: ServerRecording?
 
     private var server: ServerConnection { model.server }
     private var live: Bool { server.isConnected }
@@ -59,6 +60,7 @@ struct DVRView: View {
         .sheet(isPresented: $showsServer) { ServerConnectView() }
         .sheet(isPresented: $showsSchedule) { ScheduleRecordingSheet() }
         .sheet(item: $editingSeries) { SeriesEditorSheet(series: $0) }
+        .confirmDelete($deleting) { item in perform { try await server.delete(item.id) } }
         .alert("Couldn't update the recording", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -161,7 +163,7 @@ struct DVRView: View {
                             }
                         }
                     }
-                    Button(role: .destructive) { perform { try await server.delete(item.id) } } label: { Label("Delete", systemImage: "trash") }
+                    Button(role: .destructive) { deleting = item } label: { Label("Delete", systemImage: "trash") }
                 }
             }
         }

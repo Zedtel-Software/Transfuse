@@ -8,6 +8,7 @@ struct ConflictSheet: View {
     @State private var keep: Set<String> = []
     @State private var working = false
     @State private var failure: String?
+    @State private var deleting: ServerRecording?
 
     private var server: ServerConnection { model.server }
     private var live: Bool { server.isConnected }
@@ -137,9 +138,7 @@ struct ConflictSheet: View {
         server.library.filter { $0.status != .recording }.sorted { $0.bytes > $1.bytes }.prefix(6).map { recording in
             StorageTile(id: recording.id, title: recording.title, detail: DVRFormat.recordedDate(recording.start),
                         size: ByteCountFormatter.string(fromByteCount: recording.bytes, countStyle: .file)) {
-                Task {
-                    do { try await server.delete(recording.id) } catch { failure = error.localizedDescription }
-                }
+                deleting = recording
             }
         }
     }
@@ -197,6 +196,24 @@ struct ConflictSheet: View {
         }
         .padding(18)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .confirmDelete($deleting) { recording in
+            Task {
+                do { try await server.delete(recording.id) } catch { failure = error.localizedDescription }
+            }
+        }
+    }
+}
+
+extension View {
+    /// Deleting a recording can't be undone, so it's asked about first.
+    func confirmDelete(_ recording: Binding<ServerRecording?>, delete: @escaping (ServerRecording) -> Void) -> some View {
+        confirmationDialog("Delete “\(recording.wrappedValue?.title ?? "")”?",
+                           isPresented: Binding(get: { recording.wrappedValue != nil }, set: { if !$0 { recording.wrappedValue = nil } }),
+                           titleVisibility: .visible, presenting: recording.wrappedValue) { item in
+            Button("Delete Recording", role: .destructive) { delete(item) }
+        } message: { _ in
+            Text("This can't be undone.")
+        }
     }
 }
 

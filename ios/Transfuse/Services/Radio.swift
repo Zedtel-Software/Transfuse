@@ -247,10 +247,15 @@ final class RadioLibrary {
     func findArtwork() async {
         for station in stations where station.artwork == nil && RadioSectionKind(station.kind) != .terrestrial {
             guard let site = StationArt.website(for: station.streamURL), !searched.contains(site) || found[site] != nil else { continue }
+            // A routed station's website is asked through its exit, or not at all.
+            guard let target = try? routed(site, exit: station.exit) else { continue }
             searched.insert(site)
-            if found[site] == nil, let page = try? await fetch(site) {
+            if found[site] == nil, let page = try? await fetch(target) {
                 for link in StationArt.links(in: String(decoding: page, as: UTF8.self), page: site).prefix(5) {
-                    if let data = try? await fetch(link), StationArt.isImage(data) { found[site] = link; break }
+                    if let via = try? routed(link, exit: station.exit), let data = try? await fetch(via), StationArt.isImage(data) {
+                        found[site] = link
+                        break
+                    }
                 }
             }
             if let art = found[site], let i = stations.firstIndex(where: { $0.id == station.id }) {
@@ -258,6 +263,11 @@ final class RadioLibrary {
                 save()
             }
         }
+    }
+
+    /// The station's picture, through its exit when it has one; nil if that can't be used now.
+    func artworkURL(_ station: WebRadioStation) -> URL? {
+        station.artwork.flatMap { try? routed($0, exit: station.exit) }
     }
 
     func update(_ station: WebRadioStation) {

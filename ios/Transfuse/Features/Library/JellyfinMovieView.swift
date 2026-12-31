@@ -62,7 +62,7 @@ struct JellyfinMovieView: View {
         .ignoresSafeArea(edges: .top)
         .background(Palette.background.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: movie.id) {
+        .task(id: "\(movie.id)|\(jellyfin.stopsReported)") {
             details = try? await jellyfin.details(movie)
             similar = ((try? await jellyfin.similar(to: movie)) ?? []).filter { $0.type == "Movie" || $0.type == "Series" }
         }

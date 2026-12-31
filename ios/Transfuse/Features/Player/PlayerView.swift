@@ -99,11 +99,26 @@ struct PlayerView: View {
         .background(Color.black.ignoresSafeArea())
         .environment(\.colorScheme, .dark)
         .statusBarHidden(true)
+        // The app's own alerts can't appear over the player.
+        .alert("Live TV", isPresented: Binding(get: { model.liveError != nil }, set: { if !$0 { model.liveError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.liveError ?? "")
+        }
+        .alert("Couldn't Play", isPresented: Binding(get: { model.playbackError != nil }, set: { if !$0 { model.playbackError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.playbackError ?? "")
+        }
+        .onChange(of: model.tuningChannel) { _, tuning in
+            // Tuned or not, it's no longer tuning.
+            if tuning == nil, skipToast?.hasPrefix("Tuning ") == true { withAnimation { skipToast = nil } }
+        }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .sleep: SleepModeSheet(episodeRemaining: untilEnd)
             case .subtitles:
-                SubtitlesSheet(title: video.title, engine: engine, jellyfin: jellyfin, switching: switchingTracks,
+                SubtitlesSheet(title: model.showing(video).title, engine: engine, jellyfin: jellyfin, switching: switchingTracks,
                                onAudio: chooseAudio, onSubtitle: chooseSubtitle, identity: video.identity, external: $external)
             case .airplay: AirPlaySheet()
             case .chapters: ChaptersSheet(chapters: video.chapters, duration: duration) { position = $0 }
@@ -232,7 +247,8 @@ struct PlayerView: View {
 
     private func savePlace(_ at: TimeInterval) {
         guard let id = video.recordingID else { return }
-        RecordingPlaces.save(id, profile: model.profileName, position: at, duration: duration, isGrowing: video.isGrowing)
+        RecordingPlaces.save(id, profile: model.activeProfile.key, name: model.profileName, position: at,
+                             duration: duration, isGrowing: video.isGrowing)
     }
 
     /// The next or previous channel in the lineup. The new one opens in a new player.
@@ -241,8 +257,8 @@ struct PlayerView: View {
         guard let key = video.channelKey,
               let index = channels.firstIndex(where: { $0.key == key }), channels.count > 1 else { return }
         let next = channels[(index + step + channels.count) % channels.count]
-        withAnimation { skipToast = "Tuning \(next.name)…" }
         model.watchLive(next)
+        if model.tuningChannel == next.name { withAnimation { skipToast = "Tuning \(next.name)…" } }
     }
 
     /// Tells Trakt (when signed in) what's playing: movies and episodes with known ids.
@@ -469,8 +485,8 @@ struct PlayerView: View {
                         if isWarping { warpPill(compact: true) }
                     }
                     .padding(.bottom, video.isLive ? 10 : 0)
-                    Text(video.title).font(.zTitle).tracking(-0.5).foregroundStyle(.white)
-                    Text(video.subtitle).font(.zed(14)).foregroundStyle(.white.opacity(0.5)).padding(.top, 4)
+                    Text(model.showing(video).title).font(.zTitle).tracking(-0.5).foregroundStyle(.white)
+                    Text(model.showing(video).subtitle).font(.zed(14)).foregroundStyle(.white.opacity(0.5)).padding(.top, 4)
 
                     timeline.padding(.top, 24)
 
@@ -555,10 +571,10 @@ struct PlayerView: View {
                 GlassCircleButton(systemImage: "chevron.left", size: 44, label: "Close") { dismiss() }
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 10) {
-                        Text(video.title).font(.zed(20, .bold)).tracking(-0.4)
+                        Text(model.showing(video).title).font(.zed(20, .bold)).tracking(-0.4)
                         if video.isLive { LiveBadge(compact: true) }
                     }
-                    Text(video.subtitle).font(.zed(13)).foregroundStyle(.white.opacity(0.6))
+                    Text(model.showing(video).subtitle).font(.zed(13)).foregroundStyle(.white.opacity(0.6))
                 }
             }
             Spacer()

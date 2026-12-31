@@ -120,7 +120,8 @@ struct LyricsView: View {
                     .buttonStyle(.plain)
                     .font(.system(size: 22))
                     Spacer()
-                    Image(systemName: "airplayaudio")
+                    RoutePicker(video: false, tint: .white)
+                        .accessibilityLabel("AirPlay")
                         .frame(width: 38, height: 38)
                         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 12))
                 }

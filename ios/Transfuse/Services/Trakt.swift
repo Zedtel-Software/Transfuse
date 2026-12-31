@@ -414,8 +414,7 @@ final class TraktConnection {
         guard var api, let current = tokens else { return nil }
         if current.needsRefresh() {
             do {
-                let fresh = try await api.refresh(current.refreshToken)
-                save(fresh)
+                let fresh = try await refreshed(current, using: api)
                 api.accessToken = fresh.accessToken
             } catch let error as ServerError where error.status == 400 || error.status == 401 {
                 // The refresh token was revoked or already used: sign in again.
@@ -428,6 +427,22 @@ final class TraktConnection {
             }
         }
         return api
+    }
+
+    @ObservationIgnored private var refreshing: Task<TraktTokens, Error>?
+
+    /// A refresh token works once, so everyone who needs a new one waits for the same request.
+    private func refreshed(_ current: TraktTokens, using api: TraktAPI) async throws -> TraktTokens {
+        if let refreshing { return try await refreshing.value }
+        let task = Task {
+            defer { refreshing = nil }
+            let fresh = try await api.refresh(current.refreshToken)
+            // Unless signed out in the meantime.
+            if tokens?.refreshToken == current.refreshToken { save(fresh) }
+            return fresh
+        }
+        refreshing = task
+        return try await task.value
     }
 
     func loadProfile() async {

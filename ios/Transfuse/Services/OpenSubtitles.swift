@@ -297,6 +297,10 @@ final class OpenSubtitlesConnection {
 
     func signOut() async {
         await api?.logout()
+        forgetSignIn()
+    }
+
+    private func forgetSignIn() {
         Keychain.delete(account: Keys.token)
         defaults.removeObject(forKey: Keys.user)
         defaults.removeObject(forKey: Keys.host)
@@ -304,11 +308,27 @@ final class OpenSubtitlesConnection {
         remaining = nil
     }
 
-    func search(_ query: SubtitleQuery) async throws -> [SubtitleResult] {
+    /// Runs `work` signed in. A sign-in that has run out is forgotten: recognised by the same
+    /// request working without it, so a bad API key doesn't sign you out.
+    private func signedIn<T: Sendable>(_ work: (OpenSubtitlesAPI) async throws -> T) async throws -> T {
         guard let api else { throw ServerError(status: 0, message: "Add an OpenSubtitles API key in Settings › API Keys.") }
+        do {
+            return try await work(api)
+        } catch let error as ServerError where error.status == 401 && api.token != nil {
+            var anonymous = api
+            anonymous.token = nil
+            anonymous.host = OpenSubtitlesAPI.defaultHost
+            let result = try await work(anonymous)
+            forgetSignIn()
+            return result
+        }
+    }
+
+    func search(_ query: SubtitleQuery) async throws -> [SubtitleResult] {
         var query = query
         if query.languages.isEmpty { query.languages = languages }
-        let results = try await api.search(query)
+        let asked = query
+        let results = try await signedIn { try await $0.search(asked) }
         // Trusted, human-made and popular first.
         return results.sorted {
             ($0.isMachineMade ? 1 : 0, $0.attributes.fromTrusted == true ? 0 : 1, -($0.attributes.downloadCount ?? 0))
@@ -319,7 +339,7 @@ final class OpenSubtitlesConnection {
     /// Downloads and parses one result.
     func cues(for result: SubtitleResult) async throws -> [SubtitleCue] {
         guard let api, let fileID = result.fileID else { throw ServerError(status: 0, message: "This subtitle has no file.") }
-        let download = try await api.download(fileID: fileID)
+        let download = try await signedIn { try await $0.download(fileID: fileID) }
         remaining = download.remaining
         let cues = SubtitleFile.parse(try await api.fetch(download.link))
         guard !cues.isEmpty else { throw ServerError(status: 0, message: "The subtitle file was empty or not SRT/WebVTT.") }

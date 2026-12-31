@@ -211,6 +211,8 @@ final class IPTVSource {
         guideAddress = guide.trimmingCharacters(in: .whitespacesAndNewlines)
         UserDefaults.standard.set(playlistAddress, forKey: "iptvPlaylist")
         UserDefaults.standard.set(guideAddress, forKey: "iptvGuide")
+        // A load of the old address may be running, and the new one would be skipped.
+        while loading { try? await Task.sleep(for: .milliseconds(200)) }
         channels = []
         programmes = [:]
         loadedAt = nil
@@ -222,12 +224,16 @@ final class IPTVSource {
         loading = true
         defer { loading = false }
         failure = nil
+        // What's being loaded: thrown away if the addresses change meanwhile.
+        let asked = (playlistAddress, guideAddress)
+        var changed: Bool { asked != (playlistAddress, guideAddress) }
         do {
             guard let url = URL(string: playlistAddress), url.scheme != nil else {
                 throw ServerError(status: 0, message: "The playlist address needs to start with http:// or https://.")
             }
             let playlist = M3U.parse(String(decoding: try await Self.fetch(url), as: UTF8.self), base: url)
             guard !playlist.channels.isEmpty else { throw ServerError(status: 0, message: "No channels in that playlist.") }
+            if changed { return }
             channels = playlist.channels
             // The playlist still works when the guide doesn't.
             if let guide = URL(string: guideAddress).flatMap({ $0.scheme == nil ? nil : $0 }) ?? playlist.guide {
@@ -236,6 +242,7 @@ final class IPTVSource {
                     let now = Date()
                     let window = DateInterval(start: now.addingTimeInterval(-3 * 3600), end: now.addingTimeInterval(12 * 3600))
                     let list = try await Task.detached { try XMLTVParser.parse(data, window: window) }.value
+                    if changed { return }
                     programmes = Dictionary(grouping: list, by: \.channel)
                 } catch {
                     failure = "Guide didn't load: \(error.localizedDescription)"

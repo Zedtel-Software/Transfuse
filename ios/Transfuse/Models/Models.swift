@@ -63,7 +63,8 @@ struct Programme: Identifiable, Hashable {
 }
 
 struct Channel: Identifiable, Hashable {
-    let id = UUID()
+    /// The same from one guide refresh to the next, so what's on screen isn't rebuilt.
+    var id: String { serverID ?? "\(number)-\(name)-\(streamURL?.absoluteString ?? "")" }
     var number: String
     /// Made from your own library (ErsatzTV or built in Diffuse).
     var fromLibrary = false
@@ -191,13 +192,15 @@ enum RecordingPlaces {
         UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
     }
 
-    static func position(_ id: String, profile: String) -> TimeInterval {
-        all["\(profile)|\(id)"] ?? 0
+    /// `profile` is the profile's key; places saved before were filed under its `name`.
+    static func position(_ id: String, profile: String, name: String) -> TimeInterval {
+        all["\(profile)|\(id)"] ?? all["\(name)|\(id)"] ?? 0
     }
 
     /// Barely started or (once it has finished recording) all but over counts as no place.
-    static func save(_ id: String, profile: String, position: TimeInterval, duration: TimeInterval, isGrowing: Bool) {
+    static func save(_ id: String, profile: String, name: String, position: TimeInterval, duration: TimeInterval, isGrowing: Bool) {
         var places = all
+        places["\(name)|\(id)"] = nil
         let done = !isGrowing && duration > 1 && position > duration * 0.95
         places["\(profile)|\(id)"] = position < 30 || done ? nil : position
         UserDefaults.standard.set(places, forKey: key)

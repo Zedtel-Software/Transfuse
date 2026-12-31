@@ -17,7 +17,38 @@ final class AppModel {
     }
 
     /// Video shown in the full-screen player.
-    var playingVideo: PlayableVideo?
+    var playingVideo: PlayableVideo? { didSet { videoChanged() } }
+
+    /// Off unless chosen: music, radio or a podcast picks up again once video is closed.
+    var resumesAudioAfterVideo = UserDefaults.standard.bool(forKey: "resumeAudioAfterVideo") {
+        didSet { UserDefaults.standard.set(resumesAudioAfterVideo, forKey: "resumeAudioAfterVideo") }
+    }
+    @ObservationIgnored private var videoOpen = false
+    /// The sleep timer's count when video opened, if audio was playing then.
+    @ObservationIgnored private var audioToResume: Int?
+
+    /// Audio never plays over video: the player or Multiview opening pauses it.
+    private func videoChanged() {
+        if playingVideo != nil || showsMultiview {
+            if !videoOpen {
+                videoOpen = true
+                audioToResume = audio.isPlaying ? sleep.expirations : nil
+            }
+            audio.heldForVideo = true
+            if audio.isPlaying { audio.pause() }
+        } else if videoOpen {
+            // The player and Multiview hand over to each other: give the other one a moment.
+            Task {
+                try? await Task.sleep(for: .milliseconds(600))
+                guard videoOpen, playingVideo == nil, !showsMultiview else { return }
+                videoOpen = false
+                audio.heldForVideo = false
+                // Not when the sleep timer is what ended the video.
+                if resumesAudioAfterVideo && audioToResume == sleep.expirations && !audio.isPlaying { audio.play() }
+                audioToResume = nil
+            }
+        }
+    }
     /// Real audio (Jellyfin music, …).
     let audio = AudioPlayer()
     /// Audio now playing (drives the mini player and the Now Playing screens).
@@ -225,9 +256,10 @@ final class AppModel {
             defer { tuningChannel = nil }
             do {
                 let resolved = try await radio.resolve(station)
+                guard !videoOpen else { return } // a video was opened while it tuned
                 let host = station.streamURL.host ?? ""
                 let track = Track(title: station.name, artist: station.genre.isEmpty ? host : station.genre, album: "Radio",
-                                  duration: 0, artwork: station.artwork)
+                                  duration: 0, artwork: radio.artworkURL(station))
                 audio.play([AudioPlayer.Item(track: track, source: .radio(station), playbackURL: resolved.url)])
             } catch {
                 playbackError = "Couldn't tune \(station.name). \(error.localizedDescription)"
@@ -317,6 +349,7 @@ final class AppModel {
             do {
                 let mix = try await jellyfin.instantMix(from: item)
                 guard !mix.isEmpty else { throw ServerError(status: 0, message: "Jellyfin found nothing to mix with it yet.") }
+                guard !videoOpen else { return }
                 playJellyfinTracks(mix)
             } catch {
                 playbackError = "Couldn't start the mix. \(error.localizedDescription)"
@@ -330,7 +363,9 @@ final class AppModel {
         Task {
             defer { preparingTitle = nil }
             do {
-                playJellyfinTracks(try await jellyfin.shuffledSongs())
+                let songs = try await jellyfin.shuffledSongs()
+                guard !videoOpen else { return }
+                playJellyfinTracks(songs)
             } catch {
                 playbackError = "Couldn't shuffle your library. \(error.localizedDescription)"
             }
@@ -375,7 +410,7 @@ final class AppModel {
     var favorites: [FavoriteChannel] = AppModel.savedFavorites() {
         didSet { UserDefaults.standard.set(try? JSONEncoder().encode(favorites), forKey: "favoriteChannels") }
     }
-    var showsMultiview = false
+    var showsMultiview = false { didSet { videoChanged() } }
     var showsRemote = false
     /// Smart Skip kinds that are skipped without asking. Off by default so the Skip buttons show.
     var autoSkip: Set<SkipSegment.Kind> = []
@@ -450,7 +485,10 @@ final class AppModel {
     }
     /// Shown on launch and from Settings › Switch Profile.
     var showsProfilePicker = AppModel.savedProfiles().count > 1
-    var pendingPINProfile: Profile?
+    /// Kids profiles see only children's ratings, and no live TV.
+    var kidsLimits = UserDefaults.standard.object(forKey: "kidsLimits") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(kidsLimits, forKey: "kidsLimits") }
+    }
 
     var activeProfile: Profile { profiles.first { $0.name == profileName } ?? profiles.first ?? Self.firstProfile }
     var isKidsMode: Bool { activeProfile.isKid }
@@ -500,6 +538,7 @@ final class AppModel {
         let merged = ProfileSync.merge(local: profiles, remote: remote, last: last)
         if merged != remote, (try? await server.saveProfiles(merged)) == nil { return }
         UserDefaults.standard.set(try? JSONEncoder().encode(merged), forKey: key)
+        for profile in merged where !profile.hasPIN { ProfilePINs.delete(profile.key) }
         if merged != profiles {
             profiles = merged
             if !merged.contains(where: { $0.name == profileName }) {
@@ -515,7 +554,7 @@ final class AppModel {
         var new = changed
         new.name = new.name.trimmingCharacters(in: .whitespaces)
         guard let index = profiles.firstIndex(where: { $0.id == old.id }), !new.name.isEmpty,
-              !profiles.enumerated().contains(where: { $0.offset != index && $0.element.name.caseInsensitiveCompare(new.name) == .orderedSame })
+              !profiles.enumerated().contains(where: { $0.offset != index && isTaken(new.name, by: $0.element) })
         else { return false }
         if new.name != old.name { new.serverName = old.serverName ?? old.name }
         let wasActive = old.name == profileName
@@ -524,30 +563,148 @@ final class AppModel {
         return true
     }
 
-    func delete(_ profile: Profile) {
-        guard profiles.count > 1 else { return }
-        profiles.removeAll { $0.id == profile.id }
-        if profile.name == profileName { profileName = profiles[0].name }
+    /// A renamed profile still owns its old name: its recordings and PIN are filed under it.
+    func isTaken(_ name: String, by profile: Profile) -> Bool {
+        profile.name.caseInsensitiveCompare(name) == .orderedSame || profile.key == name.lowercased()
     }
 
-    func choose(_ profile: Profile) {
+    var adults: [Profile] { profiles.filter { !$0.isKid } }
+
+    /// Whether `profile` is the only adult left, who has to stay one.
+    func isLastAdult(_ profile: Profile) -> Bool { !profile.isKid && adults.count == 1 }
+
+    func delete(_ profile: Profile) {
+        guard profiles.count > 1, !isLastAdult(profile) else { return }
+        profiles.removeAll { $0.id == profile.id }
+        ProfilePINs.delete(profile.key)
+        if profile.name == profileName { profileName = profiles[0].name }
+        // So a new profile of the same name doesn't inherit the PIN, where Diffuse allows it.
         if profile.hasPIN {
-            pendingPINProfile = profile
-        } else {
-            profileName = profile.name
-            showsProfilePicker = false
+            Task { try? await server.removePIN(current: "", profile: profile.key) }
         }
     }
 
-    func unlock(_ profile: Profile) {
+    // MARK: Switching and PINs
+
+    /// What has to be passed before switching to `profile`; nil when nothing does.
+    /// `adultVerified`: an adult's PIN was just entered to get this far.
+    func lock(on profile: Profile, adultVerified: Bool = false, then done: @escaping @MainActor () -> Void) -> PINRequest? {
+        if profile.hasPIN { return PINRequest(kind: .enter, profiles: [profile], done: done) }
+        if isKidsMode && !profile.isKid && !adultVerified { return adultLock(then: done) }
+        // Going into kids mode: make sure there's a way of holding it.
+        if profile.isKid && !isKidsMode && !adults.contains(where: \.hasPIN) { return adultLock(then: done) }
+        return nil
+    }
+
+    /// An adult's PIN, or choosing one when no adult has any. nil when there is no adult at all.
+    func adultLock(then done: @escaping @MainActor () -> Void) -> PINRequest? {
+        guard !adults.isEmpty else { return nil }
+        let locked = adults.filter(\.hasPIN)
+        if !locked.isEmpty {
+            return PINRequest(kind: .enter, profiles: locked, reason: "An adult's PIN is needed.", done: done)
+        }
+        let adult = activeProfile.isKid ? adults[0] : activeProfile
+        return PINRequest(kind: .create, profiles: [adult],
+                          reason: "Kids mode needs an adult's PIN, so it can't be left without one.", done: done)
+    }
+
+    /// Switches, once anything in the way has been passed.
+    func use(_ profile: Profile) {
         profileName = profile.name
-        pendingPINProfile = nil
         showsProfilePicker = false
+        // Settings stays up over the app: kids don't get it.
+        if profile.isKid { showsSettings = false }
+    }
+
+    /// The PIN is Diffuse's to keep. A Diffuse without that (an older one, or one with no
+    /// password) leaves it to this device.
+    private func cannotKeepPINs(_ error: Error) -> Bool {
+        if error is DecodingError { return true }
+        guard let error = error as? ServerError else { return false }
+        return [403, 404, 405].contains(error.status) && error.message != "wrong PIN"
+    }
+
+    private func pinFailure(_ error: Error) -> PINResult {
+        switch (error as? ServerError)?.status {
+        case 403: .wrong
+        case 429: .locked
+        default: .unreachable
+        }
+    }
+
+    private func setHasPIN(_ on: Bool, for profile: Profile) {
+        if let index = profiles.firstIndex(where: { $0.key == profile.key }), profiles[index].hasPIN != on {
+            profiles[index].hasPIN = on
+        }
+    }
+
+    func checkPIN(_ pin: String, for profile: Profile) async -> PINResult {
+        let key = profile.key
+        guard server.baseURL != nil else { return ProfilePINs.check(pin, for: key) }
+        do {
+            switch try await server.checkPIN(pin, profile: key).result {
+            case "ok":
+                ProfilePINs.save(pin, for: key)
+                return .ok
+            case "wrong": return .wrong
+            case "locked": return .locked
+            default:
+                // A PIN made on this device before Diffuse knew about it: hand it over.
+                let local = ProfilePINs.check(pin, for: key)
+                if local == .ok { try? await server.setPIN(pin, current: "", profile: key) }
+                return local
+            }
+        } catch {
+            let local = ProfilePINs.check(pin, for: key)
+            return cannotKeepPINs(error) || local != .unset ? local : .unreachable
+        }
+    }
+
+    func createPIN(_ pin: String, for profile: Profile) async -> PINResult {
+        let key = profile.key
+        if server.baseURL != nil {
+            do {
+                switch try await server.checkPIN(pin, profile: key).result {
+                case "unset": try await server.setPIN(pin, current: "", profile: key)
+                case "ok": break
+                case "locked": setHasPIN(true, for: profile); return .locked
+                default: setHasPIN(true, for: profile); return .wrong
+                }
+            } catch {
+                if !cannotKeepPINs(error) { return pinFailure(error) }
+            }
+        }
+        ProfilePINs.save(pin, for: key)
+        setHasPIN(true, for: profile)
+        return .ok
+    }
+
+    /// `current` has already been checked.
+    func changePIN(_ pin: String, current: String, for profile: Profile) async -> PINResult {
+        if server.baseURL != nil {
+            do { try await server.setPIN(pin, current: current, profile: profile.key) }
+            catch { if !cannotKeepPINs(error) { return pinFailure(error) } }
+        }
+        ProfilePINs.save(pin, for: profile.key)
+        setHasPIN(true, for: profile)
+        return .ok
+    }
+
+    func removePIN(current: String, for profile: Profile) async -> PINResult {
+        if server.baseURL != nil {
+            do { try await server.removePIN(current: current, profile: profile.key) }
+            catch { if !cannotKeepPINs(error) { return pinFailure(error) } }
+        }
+        ProfilePINs.delete(profile.key)
+        setHasPIN(false, for: profile)
+        return .ok
     }
 
     func play(_ video: PlayableVideo) { playingVideo = video }
 
-    func recordingPlace(_ id: String) -> TimeInterval { RecordingPlaces.position(id, profile: profileName) }
+    func recordingPlace(_ id: String) -> TimeInterval {
+        RecordingPlaces.position(id, profile: activeProfile.key, name: profileName)
+    }
 
     /// Plays a DVR recording from where you stopped, or from the beginning.
     func play(_ recording: ServerRecording, fromStart: Bool = false) {
@@ -561,6 +718,15 @@ final class AppModel {
     }
 
     // MARK: Recording what's on
+
+    /// The title and line under it for a video. Live TV reads them from the guide as it is now,
+    /// not as it was when the channel was tuned.
+    func showing(_ video: PlayableVideo) -> (title: String, subtitle: String) {
+        guard video.isLive, !video.followsChannel, let channel = liveChannels.first(where: { $0.key == video.channelKey }),
+              let now = channel.now, now.title != "No guide information"
+        else { return (video.title, video.subtitle) }
+        return (now.title, [channel.number, channel.name, now.time].filter { !$0.isEmpty }.joined(separator: " · "))
+    }
 
     /// The guide channel and programme behind a live video.
     private func onAir(_ video: PlayableVideo) -> (Channel, Programme)? {
@@ -722,7 +888,25 @@ final class AppModel {
         Task {
             defer { tuningChannel = nil }
             do {
-                var video = try await server.watchLive(channel)
+                var video: PlayableVideo
+                do {
+                    video = try await server.watchLive(channel)
+                } catch let error as ServerError where error.status == 409 && playingVideo?.liveSession != nil {
+                    // Every tuner is taken, one of them by the channel being left: let it go first.
+                    let left = playingVideo
+                    if let session = left?.liveSession { await server.leave(session) }
+                    do {
+                        video = try await server.watchLive(channel)
+                    } catch {
+                        // Still no: go back to where we were.
+                        if let old = liveChannels.first(where: { $0.key == left?.channelKey }),
+                           var back = try? await server.watchLive(old) {
+                            back.channelKey = old.key
+                            playingVideo = back
+                        }
+                        throw error
+                    }
+                }
                 video.channelKey = channel.key
                 playingVideo = video
             } catch let error as ServerError where error.status == 409 {

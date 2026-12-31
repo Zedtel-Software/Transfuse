@@ -44,6 +44,7 @@ final class PinePodsConnection {
         Keychain.delete(account: Self.account)
         UserDefaults.standard.removeObject(forKey: "pinepodsURL")
         UserDefaults.standard.removeObject(forKey: "pinepodsAgreed")
+        UserDefaults.standard.removeObject(forKey: "pinepodsPlayed")
         address = ""
         status = ""
         episodes = [:]
@@ -59,8 +60,10 @@ final class PinePodsConnection {
             user = id
             let shows = try await api.shows(user: id)
             var synced = 0, failed = 0
+            // Gone from PinePods, gone from here.
+            library.dropManaged(notIn: Set(shows.compactMap { URL(string: $0.feedurl)?.absoluteString }))
             for show in shows {
-                guard let feed = URL(string: show.feedurl) else { continue }
+                guard let feed = URL(string: show.feedurl), !library.isDismissed(feed) else { continue }
                 guard let listed = try? await api.episodes(user: id, show: show.podcastid) else { failed += 1; continue }
                 for episode in listed { episodes[episode.episodeurl] = episode }
                 let items = listed.compactMap { e -> PodcastItem? in
@@ -95,17 +98,40 @@ final class PinePodsConnection {
                            api: PinePodsAPI, user: Int) async {
         let key = item.audioURL.absoluteString
         let base = agreed[key]
-        if library.isPlayed(item) {
-            if remote.completed != true { try? await api.complete(remote, user: user) }
-            return
-        }
         let local = library.resumePosition(item)
-        if remote.completed == true {
-            // Finished elsewhere, unless this iPad has moved since (listening again).
-            if base == nil || abs(local - (base ?? 0)) < 2 { library.setPlayed(item, true) }
+        let server = remote.listenduration ?? 0
+        let wasPlayed = agreedPlayed[key], localPlayed = library.isPlayed(item), remotePlayed = remote.completed == true
+        // Never agreed, finished elsewhere, but being listened to again here: leave both be.
+        if wasPlayed != true, !localPlayed, remotePlayed, let base, abs(local - base) >= 2 { return }
+        let isPlayed = PinePodsAPI.played(local: localPlayed, remote: remotePlayed, agreed: wasPlayed)
+        if isPlayed != remotePlayed {
+            // If the server doesn't take it, the old agreement stands and the next sync tries again.
+            do {
+                if isPlayed { try await api.complete(remote, user: user) }
+                else {
+                    try await api.uncomplete(remote, user: user)
+                    // Marked unplayed (or started again) here: its position goes with it.
+                    try await api.record(position: local, episode: remote, user: user)
+                }
+            } catch { return }
+        }
+        if isPlayed != localPlayed { library.setPlayed(item, isPlayed) }
+        rememberPlayed(key, isPlayed)
+        if isPlayed { return }
+        if remotePlayed {
+            // It was changed here.
+            remember(key, local)
             return
         }
-        let server = remote.listenduration ?? 0
+        if localPlayed {
+            // Started again elsewhere. A position right at the end would only mark it played again.
+            let length = item.duration ?? remote.episodeduration ?? 0
+            if server > 1, length <= 0 || server < length - max(30, length * 0.02) {
+                library.saveProgress(item, position: server, duration: item.duration)
+            }
+            remember(key, server)
+            return
+        }
         let position = PinePodsAPI.merge(local: local, remote: server, base: base)
         guard position > 1 else { return }
         if abs(position - local) >= 2 { library.saveProgress(item, position: position, duration: item.duration) }
@@ -124,6 +150,16 @@ final class PinePodsConnection {
         var all = agreed
         all[key] = position
         UserDefaults.standard.set(all, forKey: "pinepodsAgreed")
+    }
+
+    private var agreedPlayed: [String: Bool] {
+        (UserDefaults.standard.dictionary(forKey: "pinepodsPlayed") as? [String: Bool]) ?? [:]
+    }
+
+    private func rememberPlayed(_ key: String, _ played: Bool) {
+        var all = agreedPlayed
+        all[key] = played
+        UserDefaults.standard.set(all, forKey: "pinepodsPlayed")
     }
 
     /// The server's copy, when it has one: ad times only fit that copy.
@@ -150,11 +186,17 @@ final class PinePodsConnection {
         lastEpisode = item.id
         lastSent = Date()
         let length = duration ?? episode.episodeduration ?? 0
+        let key = item.audioURL.absoluteString
         Task {
-            if (try? await api.record(position: position, episode: episode, user: user)) != nil {
-                remember(item.audioURL.absoluteString, position)
+            let finished = length > 0 && position >= length - max(30, length * 0.02)
+            // Listening to a finished episode again takes its "played" off.
+            if !finished && agreedPlayed[key] == true, (try? await api.uncomplete(episode, user: user)) != nil {
+                rememberPlayed(key, false)
             }
-            if length > 0, position >= length - max(30, length * 0.02) { try? await api.complete(episode, user: user) }
+            if (try? await api.record(position: position, episode: episode, user: user)) != nil {
+                remember(key, position)
+            }
+            if finished, (try? await api.complete(episode, user: user)) != nil { rememberPlayed(key, true) }
         }
     }
 }

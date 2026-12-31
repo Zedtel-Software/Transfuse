@@ -142,6 +142,13 @@ struct PinePodsAPI: Sendable {
         return max(local, remote)
     }
 
+    /// Whether an episode counts as played. `agreed` is what both sides last said: the side
+    /// that has changed since is the one to believe. Nil before they've ever agreed.
+    static func played(local: Bool, remote: Bool, agreed: Bool?) -> Bool {
+        guard let agreed else { return local || remote }
+        return local != agreed ? local : remote
+    }
+
     func userID() async throws -> Int {
         struct Reply: Decodable { var retrieved_id: Int? }
         let reply = try Self.decode(Reply.self, from: try await send("/api/data/get_user"))
@@ -171,6 +178,12 @@ struct PinePodsAPI: Sendable {
 
     func complete(_ episode: Episode, user: Int) async throws {
         _ = try await send("/api/data/mark_episode_completed", body: [
+            "episode_id": episode.episodeid, "user_id": user, "is_youtube": episode.isYoutube ?? false,
+        ])
+    }
+
+    func uncomplete(_ episode: Episode, user: Int) async throws {
+        _ = try await send("/api/data/mark_episode_uncompleted", body: [
             "episode_id": episode.episodeid, "user_id": user, "is_youtube": episode.isYoutube ?? false,
         ])
     }

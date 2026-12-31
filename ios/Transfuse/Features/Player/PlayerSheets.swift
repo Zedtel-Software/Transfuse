@@ -175,9 +175,13 @@ struct VolumeSlider: UIViewRepresentable {
 
 /// System AirPlay route picker.
 struct RoutePicker: UIViewRepresentable {
+    var video = true
+    var tint: UIColor? = nil
+
     func makeUIView(context: Context) -> AVRoutePickerView {
         let view = AVRoutePickerView()
-        view.prioritizesVideoDevices = true
+        view.prioritizesVideoDevices = video
+        if let tint { view.tintColor = tint }
         return view
     }
 
