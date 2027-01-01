@@ -171,6 +171,8 @@ struct ServerLiveSession: Decodable, Identifiable, Hashable, Sendable {
     var viewers: Int
     var viewer: String?
     var playlistUrl: String
+    /// Set when the server is keeping the channel for Time Warp.
+    var rewindMinutes: Int? = nil
     /// Set on a catch-up session: the past time it plays.
     var from: Date? = nil
 }

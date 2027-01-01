@@ -249,9 +249,7 @@ private struct LiveGuideGrid: View {
     @State private var heroWidth: CGFloat = 0
 
     /// Beside the text where there's room, smaller on a phone held sideways. 0: none.
-    private var previewWidth: CGFloat {
-        heroWidth < 600 ? 0 : min(max(heroWidth - 660, heroWidth * 0.36), 560)
-    }
+    private var previewWidth: CGFloat { guidePreviewWidth(in: heroWidth) }
 
     var body: some View {
         ScrollView {
@@ -385,11 +383,11 @@ private struct LiveGuideGrid: View {
 }
 
 /// The highlighted channel, playing muted. Tap to watch. A Diffuse channel takes a tuner while
-/// it shows, and watching it then starts sooner.
+/// it shows, and watching it carries on with the same stream.
 struct GuidePreview: View {
     var channel: Channel
     @Environment(AppModel.self) private var model
-    @State private var player: AVPlayer?
+    @State private var id = UUID()
     @State private var visible = false
 
     /// nil stops the preview: off screen, or the full player is open.
@@ -397,6 +395,7 @@ struct GuidePreview: View {
         visible && model.playingVideo == nil && !model.showsMultiview && previewable ? channel.key : nil
     }
     private var previewable: Bool { channel.streamURL != nil || (channel.serverID != nil && model.server.isConnected) }
+    private var player: AVPlayer? { model.livePreview.channelKey == channel.key ? model.livePreview.player : nil }
 
     var body: some View {
         Button { model.watchLive(channel) } label: {
@@ -417,46 +416,16 @@ struct GuidePreview: View {
         .accessibilityLabel("Preview of \(channel.name), watch live")
         .onAppear { visible = true; model.highlightedChannel = channel.key }
         .onChange(of: channel.key) { _, key in model.highlightedChannel = key }
-        .onDisappear { visible = false }
+        .onDisappear { visible = false; model.livePreview.hide(for: id) }
         .task(id: wanted) {
-            stop()
-            guard wanted != nil else { return }
-            // Don't start a stream for every row you pass over.
-            try? await Task.sleep(for: .milliseconds(700))
-            guard !Task.isCancelled else { return }
-            if let url = channel.streamURL { return play(url) }
-            guard let video = try? await model.server.watchLive(channel), let session = video.liveSession else { return }
-            let server = model.server
-            // Stay a moment after moving on: tapping to watch then joins the stream already running.
-            defer {
-                Task {
-                    try? await Task.sleep(for: .seconds(10))
-                    await server.leave(session)
-                }
-            }
-            guard !Task.isCancelled, let url = video.url else { return }
-            play(url)
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
-                if !Task.isCancelled { try? await server.keepAlive(session) }
-            }
+            if wanted == nil { model.livePreview.hide(for: id) } else { model.livePreview.show(channel, for: id, server: model.server) }
         }
     }
+}
 
-    private func play(_ url: URL) {
-        let next = AVPlayer(url: url)
-        next.isMuted = true
-        next.allowsExternalPlayback = false
-        next.preventsDisplaySleepDuringVideoPlayback = false
-        next.play()
-        player = next
-    }
-
-    private func stop() {
-        player?.pause()
-        player?.replaceCurrentItem(with: nil)
-        player = nil
-    }
+/// How wide the preview is beside a hero's text. 0: there's no room.
+func guidePreviewWidth(in heroWidth: CGFloat) -> CGFloat {
+    heroWidth < 600 ? 0 : min(max(heroWidth - 660, heroWidth * 0.36), 560)
 }
 
 private struct ProgrammeBlock: View {

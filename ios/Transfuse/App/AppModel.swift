@@ -463,6 +463,8 @@ final class AppModel {
     }
     var showsMultiview = false { didSet { videoChanged() } }
     var showsRemote = false
+    /// The muted preview in the guide and on Program Info.
+    let livePreview = LivePreview()
     /// Smart Skip kinds that are skipped without asking. Off by default so the Skip buttons show.
     var autoSkip: Set<SkipSegment.Kind> = []
 
@@ -979,6 +981,8 @@ final class AppModel {
 
     func watchLive(_ channel: Channel) {
         if let url = channel.streamURL {
+            // The player takes the preview's stream, if it is this one.
+            _ = livePreview.handOver(channel)
             let now = channel.now
             playingVideo = PlayableVideo(
                 title: now?.title ?? channel.name,
@@ -988,6 +992,11 @@ final class AppModel {
         }
         guard channel.serverID != nil else { return }
         guard tuningChannel == nil else { return }
+        // Already on screen, muted: the player carries on with that stream.
+        if playingVideo == nil, let video = livePreview.handOver(channel) {
+            playingVideo = video
+            return
+        }
         tuningChannel = channel.name
         Task {
             defer { tuningChannel = nil }

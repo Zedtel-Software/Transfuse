@@ -9,6 +9,9 @@ struct ProgramInfoView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var working = false
     @State private var failure: String?
+    @State private var heroWidth: CGFloat = 0
+    /// Beside the text on iPad. 0: the preview goes under the header instead.
+    private var previewWidth: CGFloat { sizeClass == .regular ? guidePreviewWidth(in: heroWidth) : 0 }
 
     /// The channel as the guide has it now; `channel` is how it was when the page opened.
     private var current: Channel { model.liveChannels.first { $0.key == channel.key } ?? channel }
@@ -29,7 +32,15 @@ struct ProgramInfoView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                HeroBackdrop(height: sizeClass == .regular ? 360 : 420) { header }
+                hero
+
+                // Not before the width is known, or an iPad would show it here for an instant.
+                if sizeClass != .regular || (heroWidth > 0 && previewWidth == 0) {
+                    GuidePreview(channel: current)
+                        .aspectRatio(16 / 9, contentMode: .fit)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 16)
+                }
 
                 if sizeClass == .regular {
                     HStack(alignment: .top, spacing: 32) {
@@ -60,6 +71,20 @@ struct ProgramInfoView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(failure ?? "")
+        }
+    }
+
+    private var hero: some View {
+        HeroBackdrop(height: sizeClass == .regular ? 360 : 420) {
+            header.frame(maxWidth: previewWidth > 0 ? heroWidth - previewWidth - 64 : .infinity, alignment: .leading)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { heroWidth = $0 }
+        .overlay(alignment: .trailing) {
+            if previewWidth > 0 {
+                GuidePreview(channel: current)
+                    .frame(width: previewWidth, height: previewWidth * 9 / 16)
+                    .padding(.trailing, 24)
+            }
         }
     }
 

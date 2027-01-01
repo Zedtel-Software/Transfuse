@@ -27,6 +27,9 @@ struct PlayerView: View {
     @State private var pip = PictureInPicture()
     /// Subtitles from OpenSubtitles or a file, drawn over the video.
     @State private var external: ExternalSubtitles?
+    /// Cooking show mode and its pins. Never saved: the next thing you play starts without.
+    @State private var isCooking = false
+    @State private var pins = CookingPins()
 
     enum PlayerSheet: String, Identifiable {
         case sleep, subtitles, airplay, chapters
@@ -135,7 +138,8 @@ struct PlayerView: View {
             if external == nil, let saved = video.savedSubtitles.first(where: \.isDefault) {
                 external = ExternalSubtitles(saved)
             }
-            let engine = PlaybackEngine(url: url, start: video.position)
+            let engine = model.livePreview.claim(url).flatMap { PlaybackEngine(adopting: $0) }
+                ?? PlaybackEngine(url: url, start: video.position)
             if let jellyfin { engine.subtitleOnLoad = Self.subtitleWish(for: jellyfin) }
             self.engine = engine
             if isPlaying {
@@ -523,6 +527,7 @@ struct PlayerView: View {
                     }
                     .padding(.top, 30)
 
+                    if isCooking { cookingBar.padding(.top, 12) }
                     if video.isLive { liveActions.padding(.top, 12) }
                     if !video.segments.isEmpty { autoSkipMenu.padding(.top, 12) }
                 }
@@ -615,6 +620,7 @@ struct PlayerView: View {
 
     private var bottomControls: some View {
         VStack(spacing: 12) {
+            if isCooking { cookingBar }
             timeline
             HStack {
                 Spacer()
@@ -638,6 +644,43 @@ struct PlayerView: View {
                 Spacer()
             }
         }
+    }
+
+    // MARK: Cooking show mode
+
+    /// Pin where you are, or tap a pin to go back to it.
+    private var cookingBar: some View {
+        HStack(spacing: 10) {
+            pill {
+                Button { pins.add(position) } label: {
+                    Label("Pin \(pins.times.count)/\(CookingPins.limit)", systemImage: "pin.fill")
+                        .font(.zed(13.5, .bold)).monospacedDigit().padding(.horizontal, 6)
+                        .frame(maxHeight: .infinity).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(pins.isFull)
+                .opacity(pins.isFull ? 0.4 : 1)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(pins.times, id: \.self) { time in
+                        pill {
+                            Button { rewind(to: time) } label: {
+                                Text(time.clock).font(.zed(13.5, .semibold)).monospacedDigit().padding(.horizontal, 6)
+                                    .frame(maxHeight: .infinity).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Go back to \(time.clock)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func rewind(to time: TimeInterval) {
+        position = time
+        isPlaying = true
     }
 
     // MARK: Timeline
@@ -910,6 +953,9 @@ struct PlayerView: View {
                     .disabled(!model.canRecord(video))
             } else if !video.chapters.isEmpty {
                 Button { sheet = .chapters } label: { Label("Chapters", systemImage: "list.bullet") }
+            }
+            if !video.isLive {
+                Toggle(isOn: $isCooking) { Label("Cooking Show Mode", systemImage: "frying.pan") }
             }
         } label: {
             Image(systemName: "ellipsis")

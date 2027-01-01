@@ -52,10 +52,23 @@ final class PlaybackEngine {
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
 
-    init(url: URL, start: TimeInterval) {
+    convenience init(url: URL, start: TimeInterval) {
         let item = AVPlayerItem(url: url)
+        self.init(player: AVPlayer(playerItem: item), item: item, start: start, options: [])
+    }
+
+    /// Takes over a player that is already running (the muted preview): same stream, no second tune.
+    convenience init?(adopting player: AVPlayer) {
+        guard let item = player.currentItem else { return nil }
+        player.isMuted = false
+        player.preventsDisplaySleepDuringVideoPlayback = true
+        // .initial: it may be playing already, with its tracks ready.
+        self.init(player: player, item: item, start: 0, options: [.initial])
+    }
+
+    private init(player: AVPlayer, item: AVPlayerItem, start: TimeInterval, options: NSKeyValueObservingOptions) {
         item.preferredForwardBufferDuration = 30
-        player = AVPlayer(playerItem: item)
+        self.player = player
         player.allowsExternalPlayback = true // AirPlay
         if start > 0 {
             // Report the start time until the seek lands, so the UI doesn't jump back to 0.
@@ -73,7 +86,7 @@ final class PlaybackEngine {
             MainActor.assumeIsolated { self?.update(time) }
         }
         observations = [
-            item.observe(\.status) { [weak self] item, _ in
+            item.observe(\.status, options: options) { [weak self] item, _ in
                 let failed = item.status == .failed
                 let ready = item.status == .readyToPlay
                 let message = item.error?.localizedDescription
@@ -85,7 +98,7 @@ final class PlaybackEngine {
                     }
                 }
             },
-            player.observe(\.timeControlStatus) { [weak self] player, _ in
+            player.observe(\.timeControlStatus, options: options) { [weak self] player, _ in
                 let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
                 Task { @MainActor in
                     self?.isBuffering = waiting
