@@ -115,23 +115,15 @@ final class AppModel {
     @ObservationIgnored private var resolving: Task<Void, Never>?
 
     private func decideSources() async {
-        // Still waiting for Diffuse's password: decide once it's in.
-        guard server.state != .needsPassword else { return }
-        // Nothing to decide until there's an address, or you've said there won't be one.
-        guard server.baseURL != nil || chosenMode == DiffuseMode.off.rawValue else { return }
-        // Once running, only "everything" changes, and only when Diffuse comes or goes.
-        if resolvedSources, diffuseMode != .provider || server.isConnected == fromDiffuse { return }
+        guard SourceRules.isReady(needsPassword: server.state == .needsPassword, hasAddress: server.baseURL != nil,
+                                  chosenMode: chosenMode),
+              SourceRules.needsDecision(resolved: resolvedSources, mode: diffuseMode, connected: server.isConnected,
+                                        fromDiffuse: fromDiffuse) else { return }
         let last = Self.stored("diffuseSources")
         var own = Self.stored("ownSources")
-        // Whatever is connected and didn't come from Diffuse is yours. While Diffuse is the
-        // source nothing connected is, so what was saved stays as it is.
+        // While Diffuse is the source nothing connected is yours, so what was saved stays as it is.
         if !UserDefaults.standard.bool(forKey: "diffuseOnly") {
-            func mine<T: Equatable>(_ current: T?, _ theirs: T?, _ kept: T?) -> T? {
-                current == nil ? nil : current == theirs ? kept : current
-            }
-            own.jellyfin = mine(jellyfin.shared, last.jellyfin, own.jellyfin)
-            own.calibre = mine(calibre.shared, last.calibre, own.calibre)
-            own.pinepods = mine(pinepods.shared, last.pinepods, own.pinepods)
+            own = SourceRules.own(current: connected, last: last, kept: own)
             Self.store(own, "ownSources")
         }
         fallbacks = own
@@ -142,24 +134,18 @@ final class AppModel {
         }
         var theirs: SharedSources?
         if diffuseMode == .provider { theirs = try? await server.sources() }
-        // Already using your own, and Diffuse still isn't answering.
-        if resolvedSources, theirs == nil, !fromDiffuse { return }
+        if SourceRules.staysOnOwn(resolved: resolvedSources, answered: theirs != nil, fromDiffuse: fromDiffuse) { return }
         resolvedSources = true
         fromDiffuse = theirs != nil
         UserDefaults.standard.set(fromDiffuse, forKey: "diffuseOnly")
         guard let theirs else {
-            // Let go of what Diffuse was providing that you have no address of your own for.
             // Its sign-ins aren't yours to sign out.
-            if own.jellyfin == nil, last.jellyfin != nil, jellyfin.shared == last.jellyfin { await jellyfin.disconnect(signOut: false) }
-            if own.calibre == nil, last.calibre != nil, calibre.shared == last.calibre { calibre.disconnect() }
-            if own.pinepods == nil, last.pinepods != nil, pinepods.shared == last.pinepods { pinepods.disconnect(podcasts) }
+            await disconnect(SourceRules.dropWithoutDiffuse(current: connected, last: last, own: own))
             return await apply(own)
         }
         Self.store(theirs, "diffuseSources")
         // Only Diffuse's. Your own stay saved for when it's down, so don't sign out of them.
-        if theirs.jellyfin == nil, jellyfin.shared != nil { await jellyfin.disconnect(signOut: false) }
-        if theirs.calibre == nil, calibre.shared != nil { calibre.disconnect() }
-        if theirs.pinepods == nil, pinepods.shared != nil { pinepods.disconnect(podcasts) }
+        await disconnect(SourceRules.dropNotIn(theirs, current: connected))
         await apply(theirs)
         for station in theirs.radio ?? [] {
             radio.keep(name: station.name, genre: station.genre, url: station.streamURL, kind: station.kind)
@@ -176,17 +162,24 @@ final class AppModel {
         Self.store(own, "ownSources")
         fallbacks = own
         guard diffuseMode == .provider, !fromDiffuse else { return }
-        if own.jellyfin == nil, jellyfin.shared != nil { await jellyfin.disconnect(signOut: false) }
-        if own.calibre == nil, calibre.shared != nil { calibre.disconnect() }
-        if own.pinepods == nil, pinepods.shared != nil { pinepods.disconnect(podcasts) }
+        await disconnect(SourceRules.dropNotIn(own, current: connected))
         await apply(own)
+    }
+
+    /// The sources connected right now.
+    private var connected: SharedSources {
+        SharedSources(jellyfin: jellyfin.shared, calibre: calibre.shared, pinepods: pinepods.shared)
+    }
+
+    private func disconnect(_ drop: SourceRules.Drop) async {
+        if drop.jellyfin { await jellyfin.disconnect(signOut: false) }
+        if drop.calibre { calibre.disconnect() }
+        if drop.pinepods { pinepods.disconnect(podcasts) }
     }
 
     private func apply(_ chosen: SharedSources) async {
         if let source = chosen.jellyfin { await jellyfin.adopt(source) }
-        if let source = chosen.calibre, calibre.shared != source {
-            try? await calibre.connect(to: source.url, username: source.user, password: source.password)
-        }
+        if let source = chosen.calibre { await calibre.adopt(source) }
         if let source = chosen.pinepods, pinepods.shared != source {
             await pinepods.connect(address: source.url, key: source.key, library: podcasts)
         }
@@ -567,8 +560,7 @@ final class AppModel {
     /// A tapped notification: a finished recording plays; otherwise Live TV opens (DVR).
     func openNotification(_ opened: PushNotifications.Opened) {
         push.opened = nil
-        // A tap mustn't get past kids mode, or past a PIN that hasn't been entered yet.
-        if isKidsMode || (showsProfilePicker && activeProfile.hasPIN) { return }
+        guard ProfileRules.opensNotification(active: activeProfile, pickerShowing: showsProfilePicker) else { return }
         if opened.event == "finished", let recording = server.recording(opened.recordingID) {
             play(recording)
         } else {
@@ -647,23 +639,23 @@ final class AppModel {
     /// What has to be passed before switching to `profile`; nil when nothing does.
     /// `adultVerified`: an adult's PIN was just entered to get this far.
     func lock(on profile: Profile, adultVerified: Bool = false, then done: @escaping @MainActor () -> Void) -> PINRequest? {
-        if profile.hasPIN { return PINRequest(kind: .enter, profiles: [profile], done: done) }
-        if isKidsMode && !profile.isKid && !adultVerified { return adultLock(then: done) }
-        // Going into kids mode: make sure there's a way of holding it.
-        if profile.isKid && !isKidsMode && !adults.contains(where: \.hasPIN) { return adultLock(then: done) }
-        return nil
+        request(ProfileRules.lock(switchingTo: profile, from: activeProfile, among: profiles, adultVerified: adultVerified), then: done)
     }
 
     /// An adult's PIN, or choosing one when no adult has any. nil when there is no adult at all.
     func adultLock(then done: @escaping @MainActor () -> Void) -> PINRequest? {
-        guard !adults.isEmpty else { return nil }
-        let locked = adults.filter(\.hasPIN)
-        if !locked.isEmpty {
-            return PINRequest(kind: .enter, profiles: locked, reason: "An adult's PIN is needed.", done: done)
+        request(ProfileRules.adultLock(active: activeProfile, among: profiles), then: done)
+    }
+
+    private func request(_ lock: ProfileRules.Lock?, then done: @escaping @MainActor () -> Void) -> PINRequest? {
+        switch lock {
+        case nil: nil
+        case .enter(let profiles, let adult):
+            PINRequest(kind: .enter, profiles: profiles, reason: adult ? "An adult's PIN is needed." : nil, done: done)
+        case .create(let adult):
+            PINRequest(kind: .create, profiles: [adult],
+                       reason: "Kids mode needs an adult's PIN, so it can't be left without one.", done: done)
         }
-        let adult = activeProfile.isKid ? adults[0] : activeProfile
-        return PINRequest(kind: .create, profiles: [adult],
-                          reason: "Kids mode needs an adult's PIN, so it can't be left without one.", done: done)
     }
 
     /// Switches, once anything in the way has been passed.
@@ -944,7 +936,7 @@ final class AppModel {
         guard record.state == .done, let url = downloads.url(record) else { return }
         playingVideo = PlayableVideo(
             title: record.title, subtitle: record.subtitle, duration: record.runtime,
-            position: fromStart ? 0 : record.resumePosition, url: url, downloadID: record.id,
+            position: fromStart ? 0 : record.resumePosition, trickplay: downloads.trickplay(record), url: url, downloadID: record.id,
             savedSubtitles: record.subtitles.map { SavedSubtitle(label: $0.label, file: downloads.file($0.file), isDefault: $0.isDefault) })
     }
 

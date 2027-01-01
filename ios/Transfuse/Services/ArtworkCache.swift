@@ -26,26 +26,34 @@ final class ArtworkCache: @unchecked Sendable {
 
     /// From memory, then the device, then the network. An old copy is shown straight away and
     /// fetched again behind it. `fetch` is for pictures behind a sign-in.
-    func image(for url: URL, fetch: (@Sendable () async -> Data?)? = nil) async -> UIImage? {
-        if url.isFileURL { return (try? Data(contentsOf: url)).flatMap(decode) }
+    func image(for url: URL, maxPixels: Int? = nil, fetch: (@Sendable () async -> Data?)? = nil) async -> UIImage? {
+        let limit = maxPixels ?? self.maxPixels
         let name = key(url)
+        if url.isFileURL {
+            // A size is only asked for by thumbnail sheets: large, read again and again while
+            // scrubbing, and under names never reused, so those stay in memory.
+            if maxPixels != nil, let image = memory.object(forKey: name as NSString) { return image }
+            let image = (try? Data(contentsOf: url)).flatMap { decode($0, limit) }
+            if maxPixels != nil, let image { return remember(image, name) }
+            return image
+        }
         if let image = memory.object(forKey: name as NSString) { return image }
         let file = folder.appendingPathComponent(name)
-        if let saved = (try? Data(contentsOf: file)).flatMap(decode) {
+        if let saved = (try? Data(contentsOf: file)).flatMap({ decode($0, limit) }) {
             let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             if date.map({ Date().timeIntervalSince($0) >= maxAge }) ?? true {
-                Task.detached(priority: .utility) { _ = await self.refetch(url, name, file, fetch) }
+                Task.detached(priority: .utility) { _ = await self.refetch(url, name, file, limit, fetch) }
             }
             return remember(saved, name)
         }
-        return await refetch(url, name, file, fetch)
+        return await refetch(url, name, file, limit, fetch)
     }
 
     /// Downloads a picture and keeps it. Offline, or the server said no: the old copy stays.
-    private func refetch(_ url: URL, _ name: String, _ file: URL, _ fetch: (@Sendable () async -> Data?)?) async -> UIImage? {
+    private func refetch(_ url: URL, _ name: String, _ file: URL, _ limit: Int, _ fetch: (@Sendable () async -> Data?)?) async -> UIImage? {
         let data: Data?
         if let fetch { data = await fetch() } else { data = await download(url) }
-        guard let data, let image = decode(data) else { return nil }
+        guard let data, let image = decode(data, limit) else { return nil }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? data.write(to: file, options: .atomic)
         return remember(image, name)
@@ -64,13 +72,13 @@ final class ArtworkCache: @unchecked Sendable {
         return image
     }
 
-    /// Unpacked here, off the main thread, and no larger than a screen needs.
-    private func decode(_ data: Data) -> UIImage? {
+    /// Unpacked here, off the main thread, and no larger than asked for.
+    private func decode(_ data: Data, _ limit: Int) -> UIImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+            kCGImageSourceThumbnailMaxPixelSize: limit,
         ]
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }

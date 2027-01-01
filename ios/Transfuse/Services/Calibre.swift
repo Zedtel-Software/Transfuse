@@ -198,6 +198,25 @@ final class CalibreConnection {
         await loadNewest()
     }
 
+    /// Takes on an address saved elsewhere (Diffuse's, or a fallback). Unlike `connect` it's kept
+    /// when the library doesn't answer: forgetting it would lose a saved fallback.
+    func adopt(_ saved: SharedSources.Calibre) async {
+        guard shared != saved, let url = URL(string: saved.url) else { return }
+        if baseURL != url || (username ?? "") != saved.user {
+            root = nil
+            newest = []
+            covers = [:]
+        }
+        client = OPDSClient(username: saved.user, password: saved.password, library: url)
+        baseURL = url
+        username = saved.user.isEmpty ? nil : saved.user
+        defaults.set(url.absoluteString, forKey: Key.url)
+        defaults.set(username, forKey: Key.user)
+        if saved.password.isEmpty { Keychain.delete(account: Self.account(url)) } else { Keychain.save(saved.password, account: Self.account(url)) }
+        state = .connecting
+        await refresh()
+    }
+
     func refresh() async {
         guard let client, let baseURL else { return }
         do {

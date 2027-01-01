@@ -14,6 +14,19 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertEqual(store.load().map(\.id), ["a|me"])
     }
 
+    func testKeepsThumbnailsByName() {
+        let server = Trickplay(width: 320, height: 180, columns: 10, rows: 10, count: 150, interval: 10,
+                               sheets: [URL(string: "http://media.local:8096/0.jpg")!, URL(string: "http://media.local:8096/1.jpg")!])
+        var r = record()
+        r.stills = Stills(server, files: ["x.jpg", "y.jpg"])
+        let store = DownloadStore(folder: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        store.save([r])
+        let folder = URL(fileURLWithPath: "/tmp/moved")
+        let saved = store.load().first?.stills?.trickplay { folder.appendingPathComponent($0) }
+        XCTAssertEqual(saved?.sheets.map(\.path), ["/tmp/moved/x.jpg", "/tmp/moved/y.jpg"])
+        XCTAssertEqual(saved?.tile(at: 1250), .init(sheet: folder.appendingPathComponent("y.jpg"), column: 5, row: 2))
+    }
+
     func testResumeStartsOverNearTheEnd() {
         var r = record()
         r.watched(to: 40)
@@ -38,6 +51,44 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertTrue(DownloadRecord.serverAnswered(ServerError(status: 404, message: "Not found")))
         XCTAssertFalse(DownloadRecord.serverAnswered(ServerError(status: 0, message: "Offline")))
         XCTAssertFalse(DownloadRecord.serverAnswered(URLError(.notConnectedToInternet)))
+    }
+
+    private func queued(_ item: String, converts: Bool? = nil, state: DownloadRecord.State = .queued) -> DownloadRecord {
+        var record = record()
+        record.itemID = item
+        record.state = state
+        record.converts = converts
+        record.added = Date(timeIntervalSince1970: Double(item.utf8.first ?? 0))
+        return record
+    }
+
+    private let server = "http://media.local:8096"
+
+    func testFourAtOnce() {
+        let all = ["a", "b", "c", "d", "e"].map { queued($0) }
+        XCTAssertEqual(all.next(from: server, starting: []), ["a|me", "b|me", "c|me", "d|me"])
+        XCTAssertEqual(all.next(from: server, starting: ["a|me", "b|me", "c|me"]), ["d|me"])
+        XCTAssertEqual(all.next(from: "http://other", starting: []), [])
+    }
+
+    func testOnlyTwoConversions() {
+        let all = [queued("a", converts: true, state: .downloading), queued("b", converts: true),
+                   queued("c", converts: true), queued("d", converts: false)]
+        XCTAssertEqual(all.next(from: server, starting: []), ["b|me", "d|me"])
+        XCTAssertTrue(all.canConvert("b|me", starting: ["b|me"]))
+        XCTAssertFalse(all.canConvert("c|me", starting: ["b|me", "c|me"]))
+    }
+
+    func testInterruptedDownloads() {
+        let all = [queued("a", state: .downloading), queued("b", state: .downloading), queued("c")]
+        XCTAssertEqual(all.interrupted(running: ["a|me"], starting: []), ["b|me"])
+    }
+
+    func testReadsAListSavedBefore() throws {
+        var saved = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(record())) as? [String: Any])
+        saved["converts"] = nil
+        let old = try JSONDecoder().decode(DownloadRecord.self, from: JSONSerialization.data(withJSONObject: saved))
+        XCTAssertNil(old.converts)
     }
 
     func testReadsJellyfinDates() {

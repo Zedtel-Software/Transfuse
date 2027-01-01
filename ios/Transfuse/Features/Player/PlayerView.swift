@@ -20,6 +20,7 @@ struct PlayerView: View {
     @State private var returnedAt: Date?
     @State private var speed: Double = 1
     @State private var showsChrome = true
+    @State private var isScrubbing = false
     @State private var sheet: PlayerSheet?
     @State private var skipToast: String?
     /// AVPlayer for real streams (`video.url`); the design's placeholder clock otherwise.
@@ -57,6 +58,13 @@ struct PlayerView: View {
         return max(video.duration, 1)
     }
 
+    /// Where a scrub ended up. The seek is asked for here too, as a move of a second or so is
+    /// too small for the change in `position` to start one.
+    private func jump(to time: TimeInterval) {
+        position = time
+        engine?.seek(to: time)
+    }
+
     /// The real video when there is a stream, else the design's placeholder.
     @ViewBuilder private func surface(fullBleed: Bool) -> some View {
         if let engine {
@@ -73,7 +81,8 @@ struct PlayerView: View {
                 }
                 .overlay {
                     PlayerGestureLayer(isLive: video.isLive, position: position, limit: video.isLive ? liveEdge : duration,
-                                       onScrub: { position = $0 },
+                                       trickplay: video.isLive ? nil : video.trickplay,
+                                       onScrub: { jump(to: $0) },
                                        onTap: { withAnimation(.easeInOut(duration: 0.2)) { showsChrome.toggle() } },
                                        onSkip: { delta in
                                            if !video.isLive { position = min(max(position + delta, 0), duration) }
@@ -261,7 +270,7 @@ struct PlayerView: View {
         }
         .onChange(of: speed) { _, rate in engine?.setRate(rate) }
         .onChange(of: model.sleep.expirations) { _, _ in isPlaying = false }
-        .modifier(FadingControls(shown: $showsChrome, playing: isPlaying && sheet == nil))
+        .modifier(FadingControls(shown: $showsChrome, playing: isPlaying && sheet == nil && !isScrubbing))
         .task(id: isPlaying) {
             // The design's placeholder clock, for content without a stream.
             guard video.url == nil else { return }
@@ -798,7 +807,9 @@ struct PlayerView: View {
                     value: Binding(get: { liveEdge > 0 ? position / liveEdge : 1 }, set: { position = $0 * liveEdge }),
                     tint: Palette.Zedtel.goldLight,
                     track: Palette.Zedtel.gold.opacity(0.45),
-                    liveEdge: true
+                    liveEdge: true,
+                    onScrubbing: { isScrubbing = $0 },
+                    onCommit: { jump(to: $0 * liveEdge) }
                 )
                 .accessibilityLabel("Time Warp position")
                 .accessibilityValue(isWarping ? "\(behindLive.clock) behind live" : "Live")
@@ -817,7 +828,9 @@ struct PlayerView: View {
                     segments: video.segments,
                     tint: Palette.Zedtel.tealBright,
                     trickplay: video.trickplay,
-                    duration: duration
+                    duration: duration,
+                    onScrubbing: { isScrubbing = $0 },
+                    onCommit: { jump(to: $0 * duration) }
                 )
                 .accessibilityLabel("Playback position")
                 .accessibilityValue(position.clock)
@@ -1115,8 +1128,15 @@ struct Scrubber: View {
     var liveEdge = false
     var trickplay: Trickplay? = nil
     var duration: TimeInterval = 0
+    /// A finger is on the timeline, moving or not.
+    var onScrubbing: (Bool) -> Void = { _ in }
+    /// The finger lifted somewhere else than where it started.
+    var onCommit: (Double) -> Void = { _ in }
 
     @State private var scrubbed: Double?
+    @State private var scrubStart = 0.0
+    /// Goes back to false when a drag ends, and also when the system takes it over.
+    @GestureState private var touching = false
     @State private var lastX: CGFloat = 0
     @State private var rate = 1.0
 
@@ -1146,9 +1166,14 @@ struct Scrubber: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($touching) { _, touching, _ in touching = true }
                     .onChanged { drag in
                         let start = scrubbed ?? shown
-                        if scrubbed == nil { lastX = drag.startLocation.x }
+                        if scrubbed == nil {
+                            lastX = drag.startLocation.x
+                            scrubStart = start
+                            onScrubbing(true)
+                        }
                         let up = -drag.translation.height
                         rate = up < 60 ? 1 : up < 130 ? 0.5 : up < 210 ? 0.25 : 0.1
                         let next = min(max(start + Double((drag.location.x - lastX) / width) * rate, 0), 1)
@@ -1156,8 +1181,10 @@ struct Scrubber: View {
                         scrubbed = next
                         value = next
                     }
-                    .onEnded { _ in scrubbed = nil }
+                    .onEnded { _ in finish() }
             )
+            .onChange(of: touching) { _, on in if !on { finish() } }
+            .onDisappear { finish() }
             .overlay(alignment: .topLeading) {
                 if let scrubbed { preview(at: scrubbed, width: width).allowsHitTesting(false) }
             }
@@ -1168,6 +1195,13 @@ struct Scrubber: View {
         .accessibilityAdjustableAction { direction in
             value = min(max(value + (direction == .increment ? 0.02 : -0.02), 0), 1)
         }
+    }
+
+    private func finish() {
+        guard let end = scrubbed else { return }
+        scrubbed = nil
+        if end != scrubStart { onCommit(end) }
+        onScrubbing(false)
     }
 
     private func preview(at fraction: Double, width: CGFloat) -> some View {
@@ -1194,17 +1228,21 @@ struct Scrubber: View {
 }
 
 /// One still cut from a trickplay tile sheet, with its time.
-private struct TrickplayPreview: View {
+struct TrickplayPreview: View {
     var trickplay: Trickplay
     var tile: Trickplay.Tile
     var width: CGFloat
     var time: TimeInterval
+    var showsTime = true
+
+    // Not private: the swipe overlay, in another file, makes one of these.
+    @State var loaded: (url: URL, image: UIImage)?
 
     var body: some View {
         let height = width * CGFloat(trickplay.height) / CGFloat(max(trickplay.width, 1))
-        AsyncImage(url: tile.sheet) { phase in
-            if let image = phase.image {
-                image.resizable()
+        Group {
+            if let sheet = ArtworkCache.shared.remembered(tile.sheet) ?? (loaded?.url == tile.sheet ? loaded?.image : nil) {
+                Image(uiImage: sheet).resizable()
                     .frame(width: width * CGFloat(trickplay.columns), height: height * CGFloat(trickplay.rows))
                     .offset(x: -width * CGFloat(tile.column), y: -height * CGFloat(tile.row))
                     .frame(width: width, height: height, alignment: .topLeading)
@@ -1214,12 +1252,21 @@ private struct TrickplayPreview: View {
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .task(id: tile.sheet) {
+            let url = tile.sheet
+            // Not cancelled when the drag moves on: a sheet passed over is often wanted again.
+            // Full size (a sheet is 3200 pixels wide), or the stills come out blurred.
+            let load = Task { await ArtworkCache.shared.image(for: url, maxPixels: 4096) }
+            if let image = await load.value { loaded = (url, image) }
+        }
         .overlay(alignment: .bottom) {
-            Text(time.clock)
-                .font(.zed(12, .semibold)).monospacedDigit().foregroundStyle(.white)
-                .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(.black.opacity(0.55), in: Capsule())
-                .padding(6)
+            if showsTime {
+                Text(time.clock)
+                    .font(.zed(12, .semibold)).monospacedDigit().foregroundStyle(.white)
+                    .padding(.horizontal, 7).padding(.vertical, 2)
+                    .background(.black.opacity(0.55), in: Capsule())
+                    .padding(6)
+            }
         }
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 1))
         .shadow(color: .black.opacity(0.5), radius: 8, y: 3)

@@ -10,8 +10,6 @@ import Observation
 final class Downloader: NSObject {
     private static let fileSessionID = "ca.zedtel.transfuse.downloads"
     private static let streamSessionID = "ca.zedtel.transfuse.downloads.hls"
-    /// Each conversion is work for the server, so only so many run at once.
-    private static let limit = 2
     /// Handed over by the app delegate when iOS wakes the app for a finished download.
     static var backgroundCompletions: [String: () -> Void] = [:]
 
@@ -46,8 +44,8 @@ final class Downloader: NSObject {
         restored = true
         // Listed as downloading with no task: wait a moment for its last callbacks first.
         try? await Task.sleep(for: .seconds(3))
-        for record in records where record.state == .downloading && tasks[record.id] == nil && !starting.contains(record.id) {
-            update(record.id) { $0.state = .failed; $0.failure = "The download was interrupted." }
+        for id in records.interrupted(running: Set(tasks.keys), starting: starting) {
+            update(id) { $0.state = .failed; $0.failure = "The download was interrupted." }
         }
         pump()
         await watchProgress()
@@ -70,12 +68,11 @@ final class Downloader: NSObject {
 
     /// Adults see every download; kids only their own.
     func visible(to profile: String, isKid: Bool) -> [DownloadRecord] {
-        records.filter { !isKid || $0.profile == profile }.sorted { $0.added > $1.added }
+        records.visible(to: profile, isKid: isKid)
     }
 
     func record(for itemID: String, profile: String, isKid: Bool) -> DownloadRecord? {
-        let mine = visible(to: profile, isKid: isKid).filter { $0.itemID == itemID }
-        return mine.first { $0.profile == profile } ?? mine.first
+        records.record(for: itemID, profile: profile, isKid: isKid)
     }
 
     func url(_ record: DownloadRecord) -> URL? {
@@ -132,6 +129,7 @@ final class Downloader: NSObject {
         records.removeAll { $0.id == record.id }
         if let url = url(current) { try? FileManager.default.removeItem(at: url) }
         for subtitle in current.subtitles { try? FileManager.default.removeItem(at: file(subtitle.file)) }
+        discard(current.stills)
         // Another profile may have the same title and share the picture.
         if let art = current.artwork, !records.contains(where: { $0.artwork == art }) { try? FileManager.default.removeItem(at: file(art)) }
         save()
@@ -145,12 +143,9 @@ final class Downloader: NSObject {
     /// Starts what's waiting, up to the limit.
     private func pump() {
         guard restored, let jellyfin else { return }
-        let waiting = records.filter { $0.state == .queued && !starting.contains($0.id) && $0.server == jellyfin.baseURL?.absoluteString }
-        var free = Self.limit - records.filter { $0.state == .downloading }.count - starting.count
-        for record in waiting.sorted(by: { $0.added < $1.added }) where free > 0 {
-            free -= 1
-            starting.insert(record.id)
-            Task { await start(record.id) }
+        for id in records.next(from: jellyfin.baseURL?.absoluteString, starting: starting) {
+            starting.insert(id)
+            Task { await start(id) }
         }
     }
 
@@ -159,6 +154,9 @@ final class Downloader: NSObject {
         guard let jellyfin, let api = jellyfin.api, let record = records.first(where: { $0.id == id }) else { return }
         do {
             let plan = try await api.downloadPlan(itemID: record.itemID)
+            update(id) { $0.converts = plan.isHLS }
+            // Stays queued until a conversion finishes.
+            if plan.isHLS && !records.canConvert(id, starting: starting) { return }
             var saved: [DownloadRecord.Subtitle] = []
             for (number, track) in plan.subtitles.enumerated() {
                 guard let (data, response) = try? await URLSession.shared.data(from: track.url),
@@ -168,9 +166,11 @@ final class Downloader: NSObject {
                 try? data.write(to: file(name))
                 saved.append(.init(label: track.label, file: name, isDefault: track.isDefault))
             }
+            let stills = await fetchStills(itemID: record.itemID, mediaSourceID: plan.mediaSourceID, api: api)
             // Removed while we were asking.
             guard records.contains(where: { $0.id == id }) else {
                 for subtitle in saved { try? FileManager.default.removeItem(at: file(subtitle.file)) }
+                discard(stills)
                 return
             }
             let task: URLSessionTask
@@ -182,11 +182,41 @@ final class Downloader: NSObject {
             }
             task.taskDescription = id
             tasks[id] = task
-            update(id) { $0.state = .downloading; $0.mediaSourceID = plan.mediaSourceID; $0.subtitles = saved; $0.failure = nil }
+            update(id) { $0.state = .downloading; $0.mediaSourceID = plan.mediaSourceID; $0.subtitles = saved; $0.stills = stills; $0.failure = nil }
             task.resume()
         } catch {
             update(id) { $0.state = .failed; $0.failure = error.localizedDescription }
         }
+    }
+
+    // MARK: Scrubbing thumbnails
+
+    /// Jellyfin's thumbnails for a download, when it has them: all the sheets or none.
+    private func fetchStills(itemID: String, mediaSourceID: String, api: JellyfinAPI) async -> Stills? {
+        guard let item = try? await api.playbackDetails(itemID: itemID),
+              let trickplay = api.trickplay(item, mediaSourceID: mediaSourceID) else { return nil }
+        try? FileManager.default.createDirectory(at: store.folder, withIntermediateDirectories: true)
+        var names: [String] = []
+        for sheet in trickplay.sheets {
+            let name = "\(UUID().uuidString).jpg"
+            guard let (data, response) = try? await URLSession.shared.data(from: sheet),
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  (try? data.write(to: file(name))) != nil else {
+                discard(Stills(trickplay, files: names))
+                return nil
+            }
+            names.append(name)
+        }
+        return Stills(trickplay, files: names)
+    }
+
+    private func discard(_ stills: Stills?) {
+        for name in stills?.files ?? [] { try? FileManager.default.removeItem(at: file(name)) }
+    }
+
+    /// A download's thumbnails, read from this device.
+    func trickplay(_ record: DownloadRecord) -> Trickplay? {
+        record.stills?.trickplay { file($0) }
     }
 
     // MARK: Your place
@@ -224,6 +254,20 @@ final class Downloader: NSObject {
                 current.position = fresh.position
                 current.positionDate = fresh.positionDate
                 current.unsynced = fresh.unsynced
+            }
+        }
+        await addMissingStills(api: api, user: jellyfin.userName)
+    }
+
+    /// For downloads made before Jellyfin had thumbnails for them.
+    private func addMissingStills(api: JellyfinAPI, user: String?) async {
+        for record in records where record.state == .done && record.stills == nil
+            && record.server == api.baseURL.absoluteString && record.user == user {
+            guard let stills = await fetchStills(itemID: record.itemID, mediaSourceID: record.mediaSourceID, api: api) else { continue }
+            if records.contains(where: { $0.id == record.id }) {
+                update(record.id) { $0.stills = stills }
+            } else {
+                discard(stills)
             }
         }
     }

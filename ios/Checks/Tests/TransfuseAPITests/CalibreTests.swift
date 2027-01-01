@@ -151,3 +151,20 @@ final class CalibreHostTests: XCTestCase {
         XCTAssertFalse(own("http://books.example/cover", "https://books.example/opds"))
     }
 }
+
+final class CalibreFallbackTests: XCTestCase {
+    @MainActor func testAnUnreachableFallbackIsKept() async {
+        let defaults = UserDefaults(suiteName: "calibre-fallback-tests")!
+        defaults.removePersistentDomain(forName: "calibre-fallback-tests")
+        let calibre = CalibreConnection(defaults: defaults)
+        let saved = SharedSources.Calibre(url: "http://127.0.0.1:1/opds", user: "alex", password: "pw")
+        await calibre.adopt(saved)
+        XCTAssertFalse(calibre.isConnected)
+        XCTAssertEqual(calibre.shared, saved)
+        // So when Diffuse comes back it's still counted as yours.
+        let own = SourceRules.own(current: SharedSources(calibre: calibre.shared), last: SharedSources(),
+                                  kept: SharedSources(calibre: saved))
+        XCTAssertEqual(own.calibre, saved)
+        calibre.disconnect()
+    }
+}

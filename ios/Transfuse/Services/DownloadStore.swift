@@ -1,5 +1,29 @@
 import Foundation
 
+/// Scrubbing thumbnails kept with a download: Jellyfin's tile sheets, as files in the downloads
+/// folder. Names rather than addresses, as the folder moves between launches.
+struct Stills: Codable, Hashable, Sendable {
+    var width: Int
+    var height: Int
+    var columns: Int
+    var rows: Int
+    var count: Int
+    var interval: TimeInterval
+    /// Tile sheets in order.
+    var files: [String]
+
+    init(_ trickplay: Trickplay, files: [String]) {
+        (width, height, columns, rows) = (trickplay.width, trickplay.height, trickplay.columns, trickplay.rows)
+        (count, interval) = (trickplay.count, trickplay.interval)
+        self.files = files
+    }
+
+    func trickplay(file: (String) -> URL) -> Trickplay {
+        Trickplay(width: width, height: height, columns: columns, rows: rows, count: count,
+                  interval: interval, sheets: files.map(file))
+    }
+}
+
 /// A film or episode kept on this device: what it is, where its files are, and your place in it.
 struct DownloadRecord: Codable, Identifiable, Hashable, Sendable {
     enum State: String, Codable, Sendable { case queued, downloading, done, failed }
@@ -27,11 +51,15 @@ struct DownloadRecord: Codable, Identifiable, Hashable, Sendable {
     var path: String?
     var artwork: String?
     var subtitles: [Subtitle] = []
+    /// Nil until Jellyfin has some to give.
+    var stills: Stills?
     var position: TimeInterval = 0
     var positionDate: Date?
     /// Watched further here than Jellyfin has been told.
     var unsynced = false
     var added = Date()
+    /// Jellyfin has to convert it; nil until it's been asked.
+    var converts: Bool?
 
     var id: String { itemID + "|" + profile }
 
@@ -61,6 +89,56 @@ struct DownloadRecord: Codable, Identifiable, Hashable, Sendable {
     static func date(_ text: String?) -> Date? {
         guard let text, text.count >= 19 else { return nil }
         return ISO8601DateFormatter().date(from: String(text.prefix(19)) + "Z")
+    }
+}
+
+extension [DownloadRecord] {
+    /// Adults see every download; kids only their own. Newest first.
+    func visible(to profile: String, isKid: Bool) -> [DownloadRecord] {
+        filter { !isKid || $0.profile == profile }.sorted { $0.added > $1.added }
+    }
+
+    /// The copy of a title to play: your own before anyone else's.
+    func record(for itemID: String, profile: String, isKid: Bool) -> DownloadRecord? {
+        let mine = visible(to: profile, isKid: isKid).filter { $0.itemID == itemID }
+        return mine.first { $0.profile == profile } ?? mine.first
+    }
+
+    /// How many download at once, and how many of those the server may be converting.
+    static var downloadLimit: Int { 4 }
+    static var conversionLimit: Int { 2 }
+
+    /// Downloading, or about to: how many of `records` the server is converting.
+    private func converting(_ starting: Set<String>) -> Int {
+        filter { $0.converts == true && ($0.state == .downloading || starting.contains($0.id)) }.count
+    }
+
+    /// The queued downloads to start now, oldest first. `starting` are being set up already.
+    func next(from server: String?, starting: Set<String>) -> [String] {
+        var free = Self.downloadLimit - filter { $0.state == .downloading }.count - starting.count
+        var conversions = Self.conversionLimit - converting(starting)
+        var picked: [String] = []
+        for record in sorted(by: { $0.added < $1.added })
+            where free > 0 && record.state == .queued && record.server == server && !starting.contains(record.id) {
+            if record.converts == true {
+                // No room to convert it: what comes after may not need converting.
+                guard conversions > 0 else { continue }
+                conversions -= 1
+            }
+            free -= 1
+            picked.append(record.id)
+        }
+        return picked
+    }
+
+    /// Once Jellyfin has said it must convert `id`: whether there's room for that now.
+    func canConvert(_ id: String, starting: Set<String>) -> Bool {
+        filter { $0.id != id }.converting(starting) < Self.conversionLimit
+    }
+
+    /// Listed as downloading, with nothing doing it any more.
+    func interrupted(running: Set<String>, starting: Set<String>) -> [String] {
+        filter { $0.state == .downloading && !running.contains($0.id) && !starting.contains($0.id) }.map(\.id)
     }
 }
 

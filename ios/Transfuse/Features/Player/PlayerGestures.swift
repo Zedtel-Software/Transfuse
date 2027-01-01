@@ -12,6 +12,8 @@ struct PlayerGestureLayer: View {
     /// Where playback is, and how far it can go (the live edge on live TV).
     var position: TimeInterval
     var limit: TimeInterval
+    /// Stills to show while swiping through the video, when the server has them.
+    var trickplay: Trickplay? = nil
     var onScrub: (TimeInterval) -> Void
     var onTap: () -> Void
     var onSkip: (TimeInterval) -> Void
@@ -70,14 +72,19 @@ struct PlayerGestureLayer: View {
         .background { VolumeHost(volume: volume).frame(width: 1, height: 1).opacity(0.01) }
         .overlay {
             if let target {
-                VStack(spacing: 2) {
-                    Text(target.clock).font(.zed(28, .bold)).monospacedDigit()
-                    Text((target >= startPosition ? "+" : "−") + abs(target - startPosition).clock)
-                        .font(.zed(14, .semibold)).monospacedDigit().opacity(0.7)
+                VStack(spacing: 10) {
+                    if let trickplay, let tile = trickplay.tile(at: target) {
+                        TrickplayPreview(trickplay: trickplay, tile: tile, width: 220, time: target, showsTime: false)
+                    }
+                    VStack(spacing: 2) {
+                        Text(target.clock).font(.zed(28, .bold)).monospacedDigit()
+                        Text((target >= startPosition ? "+" : "−") + abs(target - startPosition).clock)
+                            .font(.zed(14, .semibold)).monospacedDigit().opacity(0.7)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 20).padding(.vertical, 12)
+                    .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 20).padding(.vertical, 12)
-                .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .allowsHitTesting(false)
             }
             if let level, let drag {
