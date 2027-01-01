@@ -15,7 +15,7 @@ xcodegen generate
 open Transfuse.xcodeproj
 ```
 
-CI (`.github/workflows/ios.yml`) generates the project and builds for the iOS Simulator on `macos-26` on every push that touches `ios/`. It then starts a real Diffuse server with recordings (`scripts/server-fixture.sh`) and runs `TransfuseTests` against it. The tests cover sign-in, scheduling with tuner conflicts, series, the live event stream, exports, and loading a recording's HLS in AVFoundation.
+Codemagic builds every new commit on `main` (`codemagic.yaml` at the repository root). It builds for the iOS Simulator, packs an unsigned IPA for sideloading, starts a Diffuse server with recordings from the latest Diffuse release (`scripts/server-fixture.sh`), then runs the networking checks (`Checks/`) and `TransfuseTests`. The server tests cover sign-in, scheduling with tuner conflicts, series, the live event stream, exports, and loading a recording's HLS in AVFoundation.
 
 ## Screens
 
@@ -128,7 +128,7 @@ Connect under **Settings › Sources & Integrations › Calibre** (or the books 
 
 All three need keys that belong to whoever publishes the app. The app has slots for them; none are filled in this repository.
 
-- **Built in:** copy `Config/Secrets.example.xcconfig` to `Config/Secrets.xcconfig` (gitignored) and fill it in. `Config/Keys.xcconfig` includes it if it exists and passes the values into Info.plist. CI writes it from the repository secrets `TRAKT_CLIENT_ID`, `TRAKT_CLIENT_SECRET`, `TVDB_API_KEY` and `OPENSUBTITLES_API_KEY` when they're set.
+- **Built in:** copy `Config/Secrets.example.xcconfig` to `Config/Secrets.xcconfig` (gitignored) and fill it in. `Config/Keys.xcconfig` includes it if it exists and passes the values into Info.plist. Codemagic writes it from its environment variables `TRAKT_CLIENT_ID`, `TRAKT_CLIENT_SECRET`, `TVDB_API_KEY` and `OPENSUBTITLES_API_KEY` when they're set.
 - **On a device:** **Settings › Sources & Integrations › API Keys**. Keys typed there are kept in the Keychain and win over built-in ones.
 
 What each one does:

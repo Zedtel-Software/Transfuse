@@ -14,6 +14,8 @@ final class PlaybackEngine {
     /// still-recording (EVENT) playlist reaches.
     private(set) var duration: TimeInterval = 0
     private(set) var isBuffering = true
+    /// Stopped, whether from here or by the system (the screen locking, say).
+    private(set) var isPaused = false
     private(set) var failure: String?
     /// The video reached its end.
     private(set) var ended = false
@@ -100,7 +102,9 @@ final class PlaybackEngine {
             },
             player.observe(\.timeControlStatus, options: options) { [weak self] player, _ in
                 let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                let paused = player.timeControlStatus == .paused
                 Task { @MainActor in
+                    self?.isPaused = paused
                     self?.isBuffering = waiting
                     if waiting { await self?.endIfStuck() }
                 }
@@ -239,6 +243,25 @@ final class PlaybackEngine {
         observations.forEach { $0.invalidate() }
         observations = []
         player.replaceCurrentItem(with: nil)
+    }
+}
+
+extension AVPlayer {
+    /// A live stream holds on its first frame while AVPlayer works out whether it might stall. The
+    /// server already has the first seconds, so start as soon as one has arrived. A later stall
+    /// still waits and recovers as usual, and a paused player is left alone.
+    @MainActor
+    func startAtOnce() async {
+        for _ in 0..<150 {
+            guard !Task.isCancelled, let item = currentItem, item.status != .failed else { return }
+            if timeControlStatus == .playing { return }
+            if timeControlStatus == .waitingToPlayAtSpecifiedRate, item.status == .readyToPlay,
+               item.loadedTimeRanges.contains(where: { $0.timeRangeValue.duration.seconds >= 1 }) {
+                playImmediately(atRate: defaultRate)
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 }
 

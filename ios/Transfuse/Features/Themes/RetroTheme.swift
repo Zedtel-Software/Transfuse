@@ -481,6 +481,8 @@ struct RetroLivePlayer: View {
         Task { if await !model.startOver(video) { position = 0 } }
     }
 
+    private var isBehindLive: Bool { liveEdge - position > 8 }
+
     private var slimBanner: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -495,6 +497,10 @@ struct RetroLivePlayer: View {
                 ProgressView(value: elapsed).tint(RetroPalette.gold)
                 Button("Start over") { startOver() }
                     .font(RetroPalette.font(12)).foregroundStyle(RetroPalette.gold).buttonStyle(.plain)
+                if isBehindLive {
+                    Button("Jump to live") { position = liveEdge }
+                        .font(RetroPalette.font(12)).foregroundStyle(RetroPalette.gold).buttonStyle(.plain)
+                }
             }
             .foregroundStyle(palette.subText)
         }
@@ -614,7 +620,12 @@ struct RetroLivePlayer: View {
                     .overlay(Capsule().strokeBorder(palette.ovalBorder, lineWidth: 1))
                 }
                 .frame(height: 8)
-                Text("LIVE").font(RetroPalette.font(11, bold: false))
+                if isBehindLive {
+                    Button("Jump to live") { position = liveEdge }
+                        .font(RetroPalette.font(12)).foregroundStyle(RetroPalette.gold).buttonStyle(.plain)
+                } else {
+                    Text("LIVE").font(RetroPalette.font(11, bold: false))
+                }
                 Button { position = 0 } label: {
                     Label("REW to start", systemImage: "clock.arrow.circlepath")
                         .font(RetroPalette.font(12))

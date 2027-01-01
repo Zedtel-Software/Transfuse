@@ -567,6 +567,8 @@ final class AppModel {
     /// A tapped notification: a finished recording plays; otherwise Live TV opens (DVR).
     func openNotification(_ opened: PushNotifications.Opened) {
         push.opened = nil
+        // A tap mustn't get past kids mode, or past a PIN that hasn't been entered yet.
+        if isKidsMode || (showsProfilePicker && activeProfile.hasPIN) { return }
         if opened.event == "finished", let recording = server.recording(opened.recordingID) {
             play(recording)
         } else {

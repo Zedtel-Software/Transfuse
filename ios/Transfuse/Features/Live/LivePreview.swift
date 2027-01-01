@@ -99,6 +99,7 @@ final class LivePreview {
         next.allowsExternalPlayback = false
         next.preventsDisplaySleepDuringVideoPlayback = false
         next.play()
+        Task { await next.startAtOnce() }
         self.video = video
         player = next
     }

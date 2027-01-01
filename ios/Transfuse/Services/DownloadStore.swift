@@ -53,6 +53,10 @@ struct DownloadRecord: Codable, Identifiable, Hashable, Sendable {
         return false
     }
 
+    /// Whether asking about a title failed with an answer from the server (the title is gone, say),
+    /// rather than because the server couldn't be reached.
+    static func serverAnswered(_ error: Error) -> Bool { ((error as? ServerError)?.status ?? 0) > 0 }
+
     /// Jellyfin writes "2026-12-31T21:05:07.1234567Z"; seconds are close enough.
     static func date(_ text: String?) -> Date? {
         guard let text, text.count >= 19 else { return nil }

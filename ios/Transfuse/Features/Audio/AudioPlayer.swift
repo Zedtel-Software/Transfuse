@@ -143,7 +143,10 @@ final class AudioPlayer {
     /// A call or alarm stopped playback that should carry on afterwards.
     @ObservationIgnored private var resumeAfterInterruption = false
     /// A video is open: an interruption ending mustn't start audio over it.
-    @ObservationIgnored var heldForVideo = false
+    @ObservationIgnored var heldForVideo = false {
+        // The video had the Lock Screen: take it back.
+        didSet { if oldValue && !heldForVideo { updateNowPlaying() } }
+    }
 
     init() {
         player.automaticallyWaitsToMinimizeStalling = true
@@ -291,7 +294,7 @@ final class AudioPlayer {
         position = 0
         duration = 0
         isPlaying = false
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        if !heldForVideo { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil }
     }
 
     // MARK: Loading
@@ -452,51 +455,55 @@ final class AudioPlayer {
     private func setUpRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.play() }
+            MainActor.assumeIsolated { self?.own?.play() }
             return .success
         }
         center.pauseCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.pause() }
+            MainActor.assumeIsolated { self?.own?.pause() }
             return .success
         }
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.toggle() }
+            MainActor.assumeIsolated { self?.own?.toggle() }
             return .success
         }
         center.nextTrackCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.next() }
+            MainActor.assumeIsolated { self?.own?.next() }
             return .success
         }
         center.previousTrackCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.previous() }
+            MainActor.assumeIsolated { self?.own?.previous() }
             return .success
         }
         center.skipForwardCommand.preferredIntervals = [30]
         center.skipForwardCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.skip(by: 30) }
+            MainActor.assumeIsolated { self?.own?.skip(by: 30) }
             return .success
         }
         center.skipBackwardCommand.preferredIntervals = [15]
         center.skipBackwardCommand.addTarget { [weak self] _ in
-            MainActor.assumeIsolated { self?.skip(by: -15) }
+            MainActor.assumeIsolated { self?.own?.skip(by: -15) }
             return .success
         }
         center.changePlaybackRateCommand.supportedPlaybackRates = [0.75, 1, 1.25, 1.5, 2]
         center.changePlaybackRateCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackRateCommandEvent else { return .commandFailed }
             let rate = Double(event.playbackRate)
-            MainActor.assumeIsolated { self?.rate = rate }
+            MainActor.assumeIsolated { self?.own?.rate = rate }
             return .success
         }
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             let time = event.positionTime
-            MainActor.assumeIsolated { self?.seek(to: time) }
+            MainActor.assumeIsolated { self?.own?.seek(to: time) }
             return .success
         }
     }
 
+    /// This player, unless a video has the remote controls.
+    private var own: AudioPlayer? { heldForVideo ? nil : self }
+
     private func updateNowPlaying() {
+        guard !heldForVideo else { return }
         guard let track = current?.track else {
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return

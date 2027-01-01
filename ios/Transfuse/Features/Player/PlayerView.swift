@@ -13,6 +13,11 @@ struct PlayerView: View {
     /// Live only: how much of the programme has aired. Advances in real time.
     @State private var liveEdge: TimeInterval
     @State private var isPlaying = true
+    @Environment(\.scenePhase) private var scenePhase
+    /// Playing when the app left the screen (locking pauses video), so it carries on after.
+    @State private var resumesOnReturn = false
+    @State private var wasAway = false
+    @State private var returnedAt: Date?
     @State private var speed: Double = 1
     @State private var showsChrome = true
     @State private var sheet: PlayerSheet?
@@ -25,6 +30,7 @@ struct PlayerView: View {
     /// Your place when you chose not to save it; Jellyfin is told this until you stop.
     @State private var heldPosition: TimeInterval?
     @State private var pip = PictureInPicture()
+    @State private var nowPlaying = VideoNowPlaying()
     /// Subtitles from OpenSubtitles or a file, drawn over the video.
     @State private var external: ExternalSubtitles?
     /// Cooking show mode and its pins. Never saved: the next thing you play starts without.
@@ -80,7 +86,7 @@ struct PlayerView: View {
     }
 
     var body: some View {
-        screen
+        published
         .overlay(alignment: .bottomTrailing) { upNextOverlay }
         .overlay(alignment: .topTrailing) { jumpBackButton }
         .task(id: [showsUpNextCard, isPlaying]) { await runCountdown() }
@@ -144,8 +150,10 @@ struct PlayerView: View {
             self.engine = engine
             if isPlaying {
                 engine.play(rate: speed)
+                if video.isLive { Task { await engine.player.startAtOnce() } }
                 scrobble(.start)
             }
+            takeRemoteControls()
         }
         .onDisappear {
             let stoppedAt = model.sleep.ignoresProgress ? heldPosition ?? video.position : position
@@ -158,6 +166,7 @@ struct PlayerView: View {
                 model.sleep.setPlaying(model.audio.isPlaying)
             }
             savePlace(stoppedAt)
+            nowPlaying.end()
             engine?.stop()
             if video.downloadID != nil { Task { await model.downloads.sync() } }
             if let session = video.liveSession { Task { await model.server.leave(session) } }
@@ -261,6 +270,90 @@ struct PlayerView: View {
                 tick()
             }
         }
+    }
+
+    // MARK: Locking and coming back
+
+    private var returning: some View {
+        screen
+        .onChange(of: scenePhase) { old, phase in
+            if old == .active { resumesOnReturn = engine?.isPaused == false }
+            if phase == .background { wasAway = true }
+            if phase == .active && wasAway {
+                wasAway = false
+                Task { await comeBack() }
+            }
+        }
+        .onChange(of: engine?.failure) { _, failure in
+            // The server may have given up on the stream while the screen was locked.
+            guard failure != nil, let returnedAt, Date().timeIntervalSince(returnedAt) < 30 else { return }
+            self.returnedAt = nil
+            reopen()
+        }
+    }
+
+    private func comeBack() async {
+        returnedAt = Date()
+        // A channel's session ends after a couple of minutes without hearing from the player.
+        if let session = video.liveSession, session.from == nil,
+           let channel = model.liveChannels.first(where: { $0.key == video.channelKey }) {
+            // The network can take a moment to return after unlocking.
+            for _ in 0..<5 {
+                do {
+                    try await model.server.keepAlive(session)
+                    break
+                } catch let error as ServerError where error.status == 410 || error.status == 404 {
+                    model.watchLive(channel)
+                    return
+                } catch {
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+        }
+        guard resumesOnReturn, isPlaying, let engine else { return }
+        if engine.failure != nil { return reopen() }
+        engine.play(rate: speed)
+        if video.isLive { await engine.player.startAtOnce() }
+    }
+
+    /// The same video in a new player, from where it was.
+    private func reopen() {
+        guard let url = jellyfin?.url ?? video.url else { return }
+        engine?.stop()
+        let replacement = PlaybackEngine(url: url, start: video.isLive ? 0 : position)
+        if let jellyfin { replacement.subtitleOnLoad = Self.subtitleWish(for: jellyfin) }
+        engine = replacement
+        if isPlaying { replacement.play(rate: speed) }
+    }
+
+    // MARK: Lock Screen & Control Center
+
+    private var published: some View {
+        returning
+        .onChange(of: nowPlayingInfo, initial: true) { _, info in
+            if let info { nowPlaying.update(info) }
+        }
+    }
+
+    private var nowPlayingInfo: VideoNowPlaying.Info? {
+        guard let engine else { return nil }
+        let shown = model.showing(video)
+        return .init(title: shown.title, subtitle: shown.subtitle, isLive: video.isLive, duration: duration,
+                     position: position.rounded(.down), rate: engine.isPaused || !isPlaying ? 0 : speed)
+    }
+
+    private func takeRemoteControls() {
+        // Asked of the player itself too: the system can stop it without `isPlaying` changing.
+        let play: @MainActor () -> Void = { isPlaying = true; engine?.play(rate: speed) }
+        let pause: @MainActor () -> Void = { isPlaying = false; engine?.pause() }
+        let seek: @MainActor (TimeInterval) -> Void = { position = min(max($0, 0), video.isLive ? liveEdge : duration) }
+        var channel: (@MainActor (Int) -> Void)?
+        if video.channelKey != nil { channel = { changeChannel($0) } }
+        nowPlaying.begin(isLive: video.isLive, actions: .init(
+            play: play, pause: pause,
+            toggle: { if isPlaying && engine?.isPaused == false { pause() } else { play() } },
+            skip: { seek(position + $0) }, seek: seek, channel: channel))
+        if let info = nowPlayingInfo { nowPlaying.update(info) }
     }
 
     private func savePlace(_ at: TimeInterval) {
@@ -451,6 +544,8 @@ struct PlayerView: View {
 
     /// HLS plays a few segments behind the live edge, so real streams get more slack.
     private var isWarping: Bool { video.isLive && behindLive > (engine == nil ? 2 : 15) }
+    /// Sooner than the Time Warp badge, so a single 10-second skip back lights the button.
+    private var canJumpToLive: Bool { video.isLive && behindLive > (engine == nil ? 2 : 8) }
     private var currentSegment: SkipSegment? { video.segments.first { $0.contains(fraction) } }
 
     private func skip(_ segment: SkipSegment) {
@@ -876,8 +971,8 @@ struct PlayerView: View {
     @ViewBuilder private func trailingTransport(large: Bool) -> some View {
         if video.isLive {
             transportCaption(systemImage: "forward.end.fill", caption: "Jump to live", large: large) { position = liveEdge }
-                .opacity(isWarping ? 1 : 0.4)
-                .disabled(!isWarping)
+                .opacity(canJumpToLive ? 1 : 0.4)
+                .disabled(!canJumpToLive)
         }
     }
 

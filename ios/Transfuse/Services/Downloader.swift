@@ -202,8 +202,14 @@ final class Downloader: NSObject {
         defer { syncing = false }
         pump()
         for record in records where record.server == api.baseURL.absoluteString && record.user == jellyfin.userName {
-            // Unreachable: leave the rest for next time.
-            guard let item = try? await api.item(record.itemID) else { if record.unsynced { return } else { continue } }
+            let item: JellyfinItem
+            do {
+                item = try await api.item(record.itemID)
+            } catch {
+                // Unreachable: leave the rest for next time. Anything Jellyfin answered is only about this title.
+                if record.unsynced && !DownloadRecord.serverAnswered(error) { return }
+                continue
+            }
             guard var fresh = records.first(where: { $0.id == record.id }) else { continue }
             let send = fresh.reconcile(serverPosition: item.resumePosition, serverPlayed: item.isPlayed,
                                        serverDate: DownloadRecord.date(item.userData?.lastPlayedDate))

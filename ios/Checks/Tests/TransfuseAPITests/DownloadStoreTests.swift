@@ -34,6 +34,12 @@ final class DownloadStoreTests: XCTestCase {
         XCTAssertFalse(r.unsynced)
     }
 
+    func testOnlyAnUnreachableServerStopsTheSync() {
+        XCTAssertTrue(DownloadRecord.serverAnswered(ServerError(status: 404, message: "Not found")))
+        XCTAssertFalse(DownloadRecord.serverAnswered(ServerError(status: 0, message: "Offline")))
+        XCTAssertFalse(DownloadRecord.serverAnswered(URLError(.notConnectedToInternet)))
+    }
+
     func testReadsJellyfinDates() {
         XCTAssertEqual(DownloadRecord.date("1970-01-01T00:16:40.1234567Z"), Date(timeIntervalSince1970: 1_000))
         XCTAssertNil(DownloadRecord.date(nil))
