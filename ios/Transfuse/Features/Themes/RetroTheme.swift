@@ -412,6 +412,7 @@ struct RetroLivePlayer: View {
     @Environment(AppModel.self) private var model
     @State private var info: Channel?
     @State private var showsRecordings = false
+    @State private var showsBatteries = false
 
     private var palette: RetroPalette { .current }
     private var surf: [Channel] { model.liveChannels }
@@ -453,6 +454,14 @@ struct RetroLivePlayer: View {
                         retroButton("EXIT", action: onClose).accessibilityLabel("Close player")
                     }
                     .padding(20)
+                    .padding(.bottom, 12)
+                    .overlay(alignment: .bottomTrailing) {
+                        Button { showsBatteries = true } label: {
+                            PlayerStatus(font: RetroPalette.font(12)).frame(height: 30).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.trailing, 24)
+                    }
                     Spacer()
                     if small {
                         slimBanner
@@ -475,6 +484,7 @@ struct RetroLivePlayer: View {
         .environment(\.colorScheme, .dark)
         .sheet(item: $info) { channel in NavigationStack { ProgramInfoView(channel: channel) } }
         .sheet(isPresented: $showsRecordings) { NavigationStack { DVRView() } }
+        .sheet(isPresented: $showsBatteries) { BatteriesSheet() }
     }
 
     private func startOver() {

@@ -43,7 +43,7 @@ struct PlayerView: View {
     @State private var pins = CookingPins()
 
     enum PlayerSheet: String, Identifiable {
-        case sleep, subtitles, airplay, chapters
+        case sleep, subtitles, airplay, chapters, batteries
         var id: String { rawValue }
     }
 
@@ -69,6 +69,16 @@ struct PlayerView: View {
         engine?.seek(to: time)
     }
 
+    /// Ten seconds back or ahead: soon matters more than the exact frame.
+    private func skip(by delta: TimeInterval) {
+        let target = min(max(position + delta, 0), duration)
+        position = target
+        engine?.seek(to: target, loosely: true)
+    }
+
+    /// Seconds to keep loaded. Live TV has nothing further ahead to load.
+    private var ahead: TimeInterval { video.isLive ? 30 : 90 }
+
     /// The real video when there is a stream, else the design's placeholder.
     @ViewBuilder private func surface(fullBleed: Bool) -> some View {
         if let engine {
@@ -88,9 +98,7 @@ struct PlayerView: View {
                                        trickplay: video.isLive ? nil : video.trickplay,
                                        onScrub: { jump(to: $0) },
                                        onTap: { withAnimation(.easeInOut(duration: 0.2)) { showsChrome.toggle() } },
-                                       onSkip: { delta in
-                                           if !video.isLive { position = min(max(position + delta, 0), duration) }
-                                       },
+                                       onSkip: { if !video.isLive { skip(by: $0) } },
                                        onChannel: changeChannel)
                 }
         } else {
@@ -144,6 +152,7 @@ struct PlayerView: View {
                                onAudio: chooseAudio, onSubtitle: chooseSubtitle, identity: video.identity, external: $external,
                                saved: video.savedSubtitles)
             case .airplay: AirPlaySheet()
+            case .batteries: BatteriesSheet()
             case .chapters: ChaptersSheet(chapters: video.chapters, duration: duration) { position = $0 }
             }
         }
@@ -158,7 +167,7 @@ struct PlayerView: View {
                 external = ExternalSubtitles(saved)
             }
             let engine = model.livePreview.claim(url).flatMap { PlaybackEngine(adopting: $0) }
-                ?? PlaybackEngine(url: url, start: video.position)
+                ?? PlaybackEngine(url: url, start: video.position, ahead: ahead)
             if let jellyfin { engine.subtitleOnLoad = Self.subtitleWish(for: jellyfin) }
             self.engine = engine
             if isPlaying {
@@ -370,7 +379,7 @@ struct PlayerView: View {
     private func reopen() {
         guard let url = jellyfin?.url ?? video.url else { return }
         engine?.stop()
-        let replacement = PlaybackEngine(url: url, start: video.isLive ? 0 : position)
+        let replacement = PlaybackEngine(url: url, start: video.isLive ? 0 : position, ahead: ahead)
         if let jellyfin { replacement.subtitleOnLoad = Self.subtitleWish(for: jellyfin) }
         engine = replacement
         if isPlaying { replacement.play(rate: speed) }
@@ -575,7 +584,7 @@ struct PlayerView: View {
             do {
                 let next = try await model.jellyfin.restream(stream, audioIndex: audio, subtitleIndex: subtitle, position: resumeAt)
                 engine?.stop()
-                let replacement = PlaybackEngine(url: next.url, start: position)
+                let replacement = PlaybackEngine(url: next.url, start: position, ahead: ahead)
                 replacement.subtitleOnLoad = Self.subtitleWish(for: next)
                 engine = replacement
                 jellyfin = next
@@ -627,6 +636,7 @@ struct PlayerView: View {
                         Spacer()
                         GlassEffectContainer {
                             HStack(spacing: 9) {
+                                statusButton(height: 38)
                                 if pip.isSupported && engine != nil {
                                     GlassCircleButton(systemImage: "pip.enter", label: "Picture in Picture") { pip.toggle() }
                                 }
@@ -746,6 +756,7 @@ struct PlayerView: View {
             Spacer()
             GlassEffectContainer {
                 HStack(spacing: 10) {
+                    statusButton(height: 44)
                     if pip.isSupported && engine != nil {
                         GlassCircleButton(systemImage: "pip.enter", size: 44, label: "Picture in Picture") { pip.toggle() }
                     }
@@ -1040,6 +1051,18 @@ struct PlayerView: View {
                     .glassEffect(.regular.interactive(), in: .circle)
                 Text(caption).font(.zed(11)).foregroundStyle(.white.opacity(0.6))
             }
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// The time and battery; tapping them lists every battery iOS tells apps about.
+    private func statusButton(height: CGFloat) -> some View {
+        Button { sheet = .batteries } label: {
+            PlayerStatus()
+                .padding(.horizontal, 12)
+                .frame(height: height)
+                .contentShape(Capsule())
+                .glassEffect(.regular.interactive(), in: .capsule)
         }
         .buttonStyle(.plain)
     }

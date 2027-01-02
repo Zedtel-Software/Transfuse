@@ -5,8 +5,8 @@ import UIKit
 
 /// Touch controls over the video. Swiping up or down on the right half sets the volume; on the
 /// left half it sets the brightness, or changes channel on live TV. Swiping left or right scrubs. A double tap on the left or
-/// right half skips back or ahead. A single tap is left to the player (it shows and hides the
-/// controls).
+/// right half skips back or ahead, and each quick tap after it skips again. A single tap is left to
+/// the player (it shows and hides the controls).
 struct PlayerGestureLayer: View {
     var isLive: Bool
     /// Where playback is, and how far it can go (the live edge on live TV).
@@ -28,15 +28,17 @@ struct PlayerGestureLayer: View {
     @State var startLevel: CGFloat = 0
     @State var level: CGFloat?
     @State var volume = SystemVolume()
+    @State var taps = SkipTaps()
+    /// A first tap, until it's clear no second one follows.
+    @State var singleTap: Task<Void, Never>?
 
     var body: some View {
         GeometryReader { geo in
             Color.clear
                 .contentShape(Rectangle())
                 .gesture(
-                    SpatialTapGesture(count: 2)
-                        .onEnded { onSkip($0.location.x > geo.size.width / 2 ? 10 : -10) }
-                        .exclusively(before: TapGesture().onEnded { onTap() })
+                    SpatialTapGesture()
+                        .onEnded { tapped($0.location.x > geo.size.width / 2 ? .ahead : .back) }
                 )
                 .gesture(
                     DragGesture(minimumDistance: 16)
@@ -102,6 +104,18 @@ struct PlayerGestureLayer: View {
 
     private var screen: UIScreen? {
         UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }.first
+    }
+
+    private func tapped(_ side: SkipTaps.Side) {
+        singleTap?.cancel()
+        if taps.tap(side, at: Date().timeIntervalSinceReferenceDate) {
+            onSkip(side == .ahead ? 10 : -10)
+        } else {
+            singleTap = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(SkipTaps.double))
+                if !Task.isCancelled { onTap() }
+            }
+        }
     }
 
     private func begin(_ value: DragGesture.Value, width: CGFloat) {

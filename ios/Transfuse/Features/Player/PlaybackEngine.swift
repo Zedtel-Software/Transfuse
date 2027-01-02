@@ -58,9 +58,11 @@ final class PlaybackEngine {
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
 
-    convenience init(url: URL, start: TimeInterval) {
+    /// `ahead`: seconds to keep loaded past the picture. Skips that stay within it need no new download.
+    convenience init(url: URL, start: TimeInterval, ahead: TimeInterval = 30) {
         let item = AVPlayerItem(url: url)
         self.init(player: AVPlayer(playerItem: item), item: item, start: start, options: [])
+        item.preferredForwardBufferDuration = ahead
     }
 
     /// Takes over a player that is already running (the muted preview): same stream, no second tune.
@@ -247,8 +249,9 @@ final class PlaybackEngine {
     }
 
     /// Moves to `seconds`. The picture holds until the new place has loaded, rather than playing on
-    /// from the old one, and `currentTime` is the new place from the start.
-    func seek(to seconds: TimeInterval) {
+    /// from the old one, and `currentTime` is the new place from the start. `loosely` may land a
+    /// second or two off, where the video can start at once.
+    func seek(to seconds: TimeInterval, loosely: Bool = false) {
         // Just short of the end, so that playing on from there reaches it.
         let target = max(0, duration > 1 ? min(seconds, duration - 1) : seconds)
         currentTime = target
@@ -266,19 +269,21 @@ final class PlaybackEngine {
             rateAfterSeek = player.rate
             player.pause()
         }
-        land(target, number: seekNumber)
+        // Near the end, loosely could land on the last frame.
+        land(target, loosely: loosely && target < duration - 5, number: seekNumber)
         showWait(number: seekNumber)
     }
 
-    private func land(_ target: TimeInterval, number: Int, attempt: Int = 1) {
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero,
-                    toleranceAfter: CMTime(seconds: 0.5, preferredTimescale: 600)) { [weak self] finished in
+    private func land(_ target: TimeInterval, loosely: Bool, number: Int, attempt: Int = 1) {
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: CMTime(seconds: loosely ? 1 : 0, preferredTimescale: 600),
+                    toleranceAfter: CMTime(seconds: loosely ? 2 : 0.5, preferredTimescale: 600)) { [weak self] finished in
             Task { @MainActor in
                 // A newer seek takes over from this one.
                 guard let self, self.seekNumber == number else { return }
                 if !finished && attempt < 5 {
                     try? await Task.sleep(for: .milliseconds(300))
-                    if self.seekNumber == number { self.land(target, number: number, attempt: attempt + 1) }
+                    if self.seekNumber == number { self.land(target, loosely: loosely, number: number, attempt: attempt + 1) }
                     return
                 }
                 let rate = self.rateAfterSeek ?? 0
