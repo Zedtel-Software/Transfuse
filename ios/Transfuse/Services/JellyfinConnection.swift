@@ -59,6 +59,10 @@ final class JellyfinConnection {
     var cellularQuality: JellyfinQuality = .mbps4 {
         didSet { defaults.set(cellularQuality.rawValue, forKey: Key.cellularQuality) }
     }
+    /// A trial: play MKVs by reading them on this device, rather than having the server convert them.
+    var readsMKVs = false {
+        didSet { defaults.set(readsMKVs, forKey: Key.readsMKVs) }
+    }
     /// Set by the app from the network path (cellular, personal hotspot, Low Data Mode).
     var onExpensiveNetwork = false
     var quality: JellyfinQuality { onExpensiveNetwork ? cellularQuality : wifiQuality }
@@ -69,12 +73,14 @@ final class JellyfinConnection {
     private enum Key {
         static let url = "JellyfinURL", user = "JellyfinUser", userID = "JellyfinUserID", device = "JellyfinDeviceID"
         static let wifiQuality = "JellyfinWiFiQuality", cellularQuality = "JellyfinCellularQuality"
+        static let readsMKVs = "JellyfinReadsMKVs"
     }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         wifiQuality = defaults.string(forKey: Key.wifiQuality).flatMap(JellyfinQuality.init) ?? .original
         cellularQuality = defaults.string(forKey: Key.cellularQuality).flatMap(JellyfinQuality.init) ?? .mbps4
+        readsMKVs = defaults.bool(forKey: Key.readsMKVs)
         if let saved = defaults.string(forKey: Key.url), let url = URL(string: saved) {
             baseURL = url
             userName = defaults.string(forKey: Key.user)
@@ -645,12 +651,15 @@ final class JellyfinConnection {
 
     // MARK: Playback
 
-    /// Resolves a stream and resumes where the user left off (unless `fromStart`).
-    func playable(_ item: JellyfinItem, fromStart: Bool = false, at: TimeInterval? = nil) async throws -> PlayableVideo {
+    /// Resolves a stream and resumes where the user left off (unless `fromStart`). `unwrapping`: read an MKV
+    /// on this device when that's turned on and possible. The player can only go back to the server if it knows the stream.
+    func playable(_ item: JellyfinItem, fromStart: Bool = false, at: TimeInterval? = nil, unwrapping: Bool = true) async throws -> PlayableVideo {
         guard let api else { throw ServerError(status: 0, message: "Not signed in to Jellyfin.") }
         let stream = try await api.stream(for: item)
         // Segments and the next episode are optional extras: failures don't block playback.
         let runtime = max(item.runtime, 1)
+        let reads = unwrapping && readsMKVs
+        async let unwrapped = reads ? onDevice(stream, runtime: item.runtime) : nil
         let skips = ((try? await api.mediaSegments(itemID: item.id)) ?? []).compactMap { Self.skip($0, runtime: runtime) }
         let upNext = item.type == "Episode" ? (try? await api.nextEpisode(after: item)) ?? nil : nil
         let details = try? await api.playbackDetails(itemID: item.id)
@@ -669,11 +678,42 @@ final class JellyfinConnection {
         // The server's current position, not the one in a list loaded earlier.
         let latest = details?.userData != nil ? details! : item
         let resume = at ?? (fromStart || latest.isPlayed ? 0 : latest.resumePosition)
+        let playing = await unwrapped ?? stream
         return PlayableVideo(title: item.name, subtitle: subtitle, duration: runtime, position: resume,
                              chapterMarks: chapters.map(\.fraction).filter { $0 > 0 }, chapters: chapters, trickplay: trickplay,
                              upNext: upNext.map { [$0.episodeLabel, $0.name].compactMap { $0 }.joined(separator: " · ") },
                              upNextID: upNext?.id, upNextArtwork: upNext.flatMap { api.posterURL($0) },
-                             segments: skips, url: stream.url, jellyfin: stream, identity: item.identity)
+                             segments: skips, url: playing.url, jellyfin: playing, identity: item.identity)
+    }
+
+    /// The same stream read from the MKV on this device, without the server converting anything. nil when
+    /// the file won't have it, or takes too long to open: then the server does it, as always.
+    private func onDevice(_ stream: JellyfinStream, runtime: TimeInterval) async -> JellyfinStream? {
+        guard let file = stream.file else { return nil }
+        // The file's own tracks, in its order.
+        let audio = stream.audioTracks.filter { $0.isExternal != true }.map(\.index).sorted()
+        let subtitles = stream.subtitleTracks.filter { $0.isExternal != true }.map(\.index).sorted()
+        let sound = stream.audioIndex.flatMap { audio.firstIndex(of: $0) }
+        let opened = await withTaskGroup(of: MKVStream?.self) { group in
+            group.addTask { try? await MKVStream(HTTPSource(url: file), sound: sound, duration: runtime > 0 ? runtime : nil) }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(8))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        guard let opened, opened.soundPlaces.allSatisfy(audio.indices.contains), opened.subtitlePlaces.allSatisfy(subtitles.indices.contains)
+        else { return nil }
+        var own = stream
+        own.onDevice = .init(audio: opened.soundPlaces.map { audio[$0] }, subtitles: opened.subtitlePlaces.map { subtitles[$0] })
+        // Subtitles kept beside the file, or made of pictures, still need the server.
+        if let wanted = stream.subtitleTrack, !own.switchesLocally(subtitle: wanted) { return nil }
+        guard let url = try? MKVServer.shared.open(opened) else { return nil }
+        own.url = url
+        own.method = .directPlay
+        return own
     }
 
     /// Jellyfin segment types onto the design's Smart Skip kinds (fractions of the runtime).

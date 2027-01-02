@@ -150,6 +150,9 @@ final class JellyfinQualityTests: XCTestCase {
         let connection = JellyfinConnection(defaults: defaults)
         XCTAssertEqual(connection.wifiQuality, .original)
         XCTAssertEqual(connection.cellularQuality, .mbps4)
+        XCTAssertFalse(connection.readsMKVs, "a trial, so off until you turn it on")
+        connection.readsMKVs = true
+        XCTAssertTrue(JellyfinConnection(defaults: defaults).readsMKVs)
         XCTAssertEqual(connection.api?.maxStreamingBitrate, 120_000_000)
         connection.cellularQuality = .mbps1_5
         connection.onExpensiveNetwork = true

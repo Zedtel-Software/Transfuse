@@ -76,9 +76,13 @@ struct SettingsView: View {
                     row(.devices, "Devices & Battery", "battery.75percent", 145)
                 }
 
-                if model.diffuseMode == .provider {
-                    Section("Advanced") {
+                Section("Advanced") {
+                    if model.diffuseMode == .provider {
                         row(.fallbacks, "Fallback URLs", "arrow.triangle.branch", 220)
+                    }
+                    Toggle(isOn: Bindable(model.jellyfin).readsMKVs) {
+                        Label("Read MKVs on this device (trial)", systemImage: "flask")
+                        Text("Plays MKVs from Jellyfin without the server converting them. Files that can't be played this way still go through the server. Applies to the next video you start.")
                     }
                 }
 

@@ -17,6 +17,8 @@ final class PlaybackEngine {
     /// Stopped, whether from here or by the system (the screen locking, say).
     private(set) var isPaused = false
     private(set) var failure: String?
+    /// Playing on another screen, which fetches the stream itself.
+    private(set) var isOnOtherScreen = false
     /// The video reached its end.
     private(set) var ended = false
     @ObservationIgnored private var endObserver: NSObjectProtocol?
@@ -105,6 +107,10 @@ final class PlaybackEngine {
                         await self?.loadMediaOptions()
                     }
                 }
+            },
+            player.observe(\.isExternalPlaybackActive, options: options) { [weak self] player, _ in
+                let active = player.isExternalPlaybackActive
+                Task { @MainActor in self?.isOnOtherScreen = active }
             },
             player.observe(\.timeControlStatus, options: options) { [weak self] player, _ in
                 let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate

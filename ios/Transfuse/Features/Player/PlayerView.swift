@@ -193,6 +193,7 @@ struct PlayerView: View {
             if video.downloadID != nil { Task { await model.downloads.sync() } }
             if let session = video.liveSession { Task { await model.server.leave(session) } }
             if let stream = jellyfin {
+                if stream.onDevice != nil { MKVServer.shared.close(stream.url) }
                 Task { await model.jellyfin.reportStopped(stream, position: stoppedAt) }
             }
         }
@@ -311,10 +312,15 @@ struct PlayerView: View {
         }
         .onChange(of: engine?.failure) { _, failure in
             // The server may have given up on the stream while the screen was locked.
-            guard failure != nil, let returnedAt, Date().timeIntervalSince(returnedAt) < 30 else { return }
-            self.returnedAt = nil
-            reopen()
+            guard failure != nil else { return }
+            if let returnedAt, Date().timeIntervalSince(returnedAt) < 30 {
+                self.returnedAt = nil
+                return reopen()
+            }
+            handToServer()
         }
+        // The other screen can't reach what this device makes.
+        .onChange(of: engine?.isOnOtherScreen) { _, away in if away == true { handToServer() } }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { interrupted($0) }
     }
 
@@ -373,6 +379,12 @@ struct PlayerView: View {
         if engine.failure != nil { return reopen() }
         engine.play(rate: speed)
         if video.isLive { await engine.player.startAtOnce() }
+    }
+
+    /// The file was being read on this device, and that won't do any more: the server takes over from here.
+    private func handToServer() {
+        guard let stream = jellyfin, stream.onDevice != nil else { return }
+        restream(audio: stream.audioIndex, subtitle: stream.subtitleIndex)
     }
 
     /// The same video in a new player, from where it was.
@@ -534,8 +546,14 @@ struct PlayerView: View {
 
     private func chooseAudio(_ track: JellyfinMediaStream) {
         guard let stream = jellyfin, track.index != stream.audioIndex else { return }
+        if let own = stream.onDevice, let engine, engine.audioOptions.count == own.audio.count,
+           let ordinal = own.audio.firstIndex(of: track.index) {
+            engine.selectAudio(ordinal)
+            jellyfin?.audioIndex = track.index
+            return
+        }
         // A file playing as is carries all its audio tracks: AVPlayer switches in place.
-        if stream.method != .transcode, let engine, engine.audioOptions.count == stream.audioTracks.count,
+        if stream.onDevice == nil, stream.method != .transcode, let engine, engine.audioOptions.count == stream.audioTracks.count,
            let ordinal = stream.audioTracks.firstIndex(of: track) {
             engine.selectAudio(ordinal)
             jellyfin?.audioIndex = track.index
@@ -563,6 +581,10 @@ struct PlayerView: View {
 
     /// Where `track` sits among the subtitle renditions of the stream's master playlist.
     private static func target(_ track: JellyfinMediaStream, in stream: JellyfinStream) -> PlaybackEngine.SubtitleTarget {
+        if let own = stream.onDevice {
+            // Its names are its own, so go by place.
+            return .init(title: "", language: track.language, ordinal: own.subtitles.firstIndex(of: track.index) ?? -1, count: own.subtitles.count)
+        }
         let renditions = stream.subtitleTracks.filter { $0.deliveryMethod == "Hls" }
         return .init(title: track.displayTitle ?? track.name, language: track.language,
                      ordinal: renditions.firstIndex(of: track) ?? -1, count: renditions.count)
@@ -584,6 +606,7 @@ struct PlayerView: View {
             do {
                 let next = try await model.jellyfin.restream(stream, audioIndex: audio, subtitleIndex: subtitle, position: resumeAt)
                 engine?.stop()
+                if stream.onDevice != nil { MKVServer.shared.close(stream.url) }
                 let replacement = PlaybackEngine(url: next.url, start: position, ahead: ahead)
                 replacement.subtitleOnLoad = Self.subtitleWish(for: next)
                 engine = replacement

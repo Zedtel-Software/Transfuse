@@ -859,7 +859,7 @@ final class AppModel {
     func startOver(_ video: PlayableVideo) async -> Bool {
         guard let channel = liveChannels.first(where: { $0.key == video.channelKey }), let now = channel.now else { return false }
         guard let item = await libraryItem(now),
-              var file = try? await jellyfin.playable(item, fromStart: true) else {
+              var file = try? await jellyfin.playable(item, fromStart: true, unwrapping: false) else {
             guard let start = now.start, now.title != "No guide information" else { return false }
             return await timeWarp(channel, title: now.title, from: start)
         }

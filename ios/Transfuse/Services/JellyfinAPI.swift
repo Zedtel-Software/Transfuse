@@ -149,6 +149,7 @@ struct JellyfinMediaSource: Decodable, Hashable, Sendable {
     /// Relative URL (with ApiKey) when the server has to convert the file for this device.
     var transcodingUrl: String?
     var runTimeTicks: Int64?
+    var bitrate: Int?
     var mediaStreams: [JellyfinMediaStream]?
     var defaultAudioStreamIndex: Int?
     var defaultSubtitleStreamIndex: Int?
@@ -271,14 +272,26 @@ struct JellyfinStream: Hashable, Sendable {
     /// The tracks this stream plays (subtitle nil = off).
     var audioIndex: Int?
     var subtitleIndex: Int?
+    /// The MKV itself, when its video and sound could play here and only the wrapping is in the way.
+    var file: URL?
+    /// Set when this device unwraps the file, instead of the server: the tracks it offers, by `index`,
+    /// in the stream's order.
+    var onDevice: OnDevice?
+
+    struct OnDevice: Hashable, Sendable {
+        var audio: [Int]
+        var subtitles: [Int]
+    }
 
     var audioTrack: JellyfinMediaStream? { audioTracks.first { $0.index == audioIndex } }
     var subtitleTrack: JellyfinMediaStream? { subtitleTracks.first { $0.index == subtitleIndex } }
 
     /// Whether AVPlayer can switch to `subtitle` itself: a text track already offered as an HLS
-    /// rendition of a server-converted stream. Anything else needs a new stream from Jellyfin.
+    /// rendition of a server-converted stream, or read from the file on this device. Anything else needs
+    /// a new stream from Jellyfin.
     func switchesLocally(subtitle: JellyfinMediaStream) -> Bool {
-        method == .transcode && subtitle.deliveryMethod == "Hls"
+        if let onDevice { return onDevice.subtitles.contains(subtitle.index) }
+        return method == .transcode && subtitle.deliveryMethod == "Hls"
     }
 }
 
@@ -786,11 +799,28 @@ struct JellyfinAPI: Sendable {
             }
             stream.audioIndex = index("AudioStreamIndex") ?? source.defaultAudioStreamIndex
             stream.subtitleIndex = index("SubtitleStreamIndex").flatMap { $0 >= 0 ? $0 : nil }
+            if !isAudio, Self.playsUnwrapped(source, audioIndex: stream.audioIndex, maxBitrate: maxStreamingBitrate) {
+                var query = [URLQueryItem(name: "static", value: "true"), URLQueryItem(name: "mediaSourceId", value: source.id)]
+                if let token { query.append(URLQueryItem(name: "ApiKey", value: token)) }
+                stream.file = self.url("/Videos/\(itemID)/stream", query: query)
+            }
         }
         stream.audioTracks = streams.filter { $0.type == "Audio" }
         stream.subtitleTracks = streams.filter { $0.type == "Subtitle" }
         if let index = stream.subtitleIndex, !stream.subtitleTracks.contains(where: { $0.index == index }) { stream.subtitleIndex = nil }
         return stream
+    }
+
+    /// An MKV whose video and chosen sound this device can play, within the quality you allow.
+    static func playsUnwrapped(_ source: JellyfinMediaSource, audioIndex: Int?, maxBitrate: Int) -> Bool {
+        let names = (source.container ?? "").lowercased().split(separator: ",")
+        guard names.contains("mkv") || names.contains("matroska"), source.bitrate ?? 0 <= maxBitrate else { return false }
+        let streams = source.mediaStreams ?? []
+        guard let video = streams.first(where: { $0.type == "Video" })?.codec, ["h264", "hevc"].contains(video) else { return false }
+        guard let sound = streams.first(where: { $0.type == "Audio" && $0.index == audioIndex }) else {
+            return !streams.contains { $0.type == "Audio" }
+        }
+        return sound.isExternal != true && ["aac", "ac3", "eac3", "flac"].contains(sound.codec ?? "")
     }
 
     private func report(_ path: String, _ stream: JellyfinStream, position: TimeInterval, paused: Bool? = nil) async throws {
