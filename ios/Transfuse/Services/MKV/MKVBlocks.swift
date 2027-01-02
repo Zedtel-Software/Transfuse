@@ -136,7 +136,7 @@ struct MKVBlocks: Sendable {
         at += 3
         let time = clusterTime + Int64(relative) * scale
         guard let sizes = Self.lacing(Int(flags >> 1 & 3), b, &at, range.upperBound) else { return nil }
-        let each = track.frameDuration ?? duration.map { $0 / Int64(max(sizes.count, 1)) }
+        let each: Int64? = track.frameDuration ?? duration.map { $0 / Int64(max(sizes.count, 1)) }
         var out: [MKVFrame] = []
         for (index, size) in sizes.enumerated() {
             guard size >= 0, at + size <= range.upperBound else { break }

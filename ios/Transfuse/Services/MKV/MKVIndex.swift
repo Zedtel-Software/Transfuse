@@ -17,14 +17,15 @@ struct MKVIndex: Sendable {
         var cues = header.videoCues(fileSize: source.size)
         // An index that goes on past the end of the file: the rest never arrived.
         let isCutOff = !cues.isEmpty && header.cues.contains { $0.position >= source.size }
-        let known = isCutOff ? nil : header.duration ?? duration
+        let known: Int64? = isCutOff ? nil : (header.duration ?? duration)
         let hasNone = cues.isEmpty
         // The index can start late; the file's first picture counts too.
         let first = try await scanner.firstKey(from: header.firstCluster)
         if let first, cues.first.map({ $0.time > first.time && $0.position > first.position }) ?? true { cues.insert(first, at: 0) }
         // Not a whole index: one that's missing, stops early, or has long holes.
         let sparse = zip(cues, cues.dropFirst()).contains { $1.time - $0.time > 40_000_000_000 }
-        let short = known.map { $0 - (cues.last?.time ?? 0) > 30_000_000_000 } ?? (cues.count < 2)
+        let short: Bool
+        if let known { short = known - (cues.last?.time ?? 0) > 30_000_000_000 } else { short = cues.count < 2 }
         if !hasNone, !sparse, !short, try await scanner.agree(with: cues) {
             return MKVIndex(points: cues, end: try await scanner.end(after: cues.last!, known: known), wasRebuilt: false)
         }

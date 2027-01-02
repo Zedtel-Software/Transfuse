@@ -72,7 +72,7 @@ actor MKVStream {
         }
         videoFormat = try VideoFormat(video, firstKey: firsts[video.number]?.data)
         var sounds: [Sound] = [], places: [Int] = [], starting: Int?, refusal: Error?
-        let wanted = sound ?? audio.firstIndex { $0.isDefault && $0.isEnabled } ?? 0
+        let wanted: Int = sound ?? audio.firstIndex { $0.isDefault && $0.isEnabled } ?? 0
         for (index, track) in audio.enumerated() {
             do {
                 guard let first = firsts[track.number] else { throw MKVError.damaged("a silent sound track") }
