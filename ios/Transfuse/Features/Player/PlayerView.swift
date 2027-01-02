@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// Video player. Portrait iPhone: design 1a "Now Playing". Landscape / iPad: design 2a
@@ -18,6 +19,9 @@ struct PlayerView: View {
     @State private var resumesOnReturn = false
     @State private var wasAway = false
     @State private var returnedAt: Date?
+    /// The system stopped the video for a sound of its own (a notification, a call).
+    enum Interruption { case going, over }
+    @State private var interruption: Interruption?
     @State private var speed: Double = 1
     @State private var showsChrome = true
     @State private var isScrubbing = false
@@ -269,7 +273,10 @@ struct PlayerView: View {
             scrobble(playing ? .start : .pause)
         }
         .onChange(of: speed) { _, rate in engine?.setRate(rate) }
-        .onChange(of: model.sleep.expirations) { _, _ in isPlaying = false }
+        .onChange(of: model.sleep.expirations) { _, _ in
+            isPlaying = false
+            interruption = nil
+        }
         .modifier(FadingControls(shown: $showsChrome, playing: isPlaying && sheet == nil && !isScrubbing))
         .task(id: isPlaying) {
             // The design's placeholder clock, for content without a stream.
@@ -299,10 +306,44 @@ struct PlayerView: View {
             self.returnedAt = nil
             reopen()
         }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { interrupted($0) }
+    }
+
+    /// AVPlayer stops for an interruption and doesn't start again, so carry on once it's over.
+    private func interrupted(_ note: Notification) {
+        func value(_ key: String) -> UInt? { note.userInfo?[key] as? UInt }
+        // Off screen it's already stopped, and carries on when you come back.
+        let offScreen = wasAway && !pip.isActive
+        switch value(AVAudioSessionInterruptionTypeKey).flatMap(AVAudioSession.InterruptionType.init(rawValue:)) {
+        case .began:
+            guard isPlaying, !offScreen else { return }
+            // Headphones gone: stay paused, don't carry on out loud.
+            let unplugged = value(AVAudioSessionInterruptionReasonKey) == AVAudioSession.InterruptionReason.routeDisconnected.rawValue
+            interruption = unplugged ? nil : .going
+            isPlaying = false
+        case .ended:
+            guard interruption != nil else { return }
+            if offScreen {
+                interruption = .over
+                return
+            }
+            interruption = nil
+            let options = AVAudioSession.InterruptionOptions(rawValue: value(AVAudioSessionInterruptionOptionKey) ?? 0)
+            guard scenePhase == .active || options.contains(.shouldResume) else { return }
+            try? AVAudioSession.sharedInstance().setActive(true)
+            isPlaying = true
+            engine?.play(rate: speed)
+        default: break
+        }
     }
 
     private func comeBack() async {
         returnedAt = Date()
+        if interruption == .over {
+            interruption = nil
+            resumesOnReturn = true
+            isPlaying = true
+        }
         // A channel's session ends after a couple of minutes without hearing from the player.
         if let session = video.liveSession, session.from == nil,
            let channel = model.liveChannels.first(where: { $0.key == video.channelKey }) {

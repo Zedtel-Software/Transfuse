@@ -12,6 +12,8 @@ struct TransfuseApp: App {
         _model = State(initialValue: model)
         // Play recordings' sound with the silent switch on, and keep audio going in the background.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        // A call ringing in a banner doesn't stop what's playing; answering it does.
+        try? AVAudioSession.sharedInstance().setPrefersNoInterruptionsFromSystemAlerts(true)
     }
 
     var body: some Scene {

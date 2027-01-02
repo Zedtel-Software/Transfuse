@@ -11,6 +11,7 @@ final class PictureInPicture {
     /// Called once the picture is back in the app.
     @ObservationIgnored var restored: (() -> Void)?
     var isSupported: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
+    var isActive: Bool { controller?.isPictureInPictureActive == true }
 
     func attach(_ layer: AVPlayerLayer) {
         // Rotating makes a new layer; keep the one that's floating.

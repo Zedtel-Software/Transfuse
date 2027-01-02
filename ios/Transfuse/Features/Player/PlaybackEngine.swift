@@ -49,6 +49,10 @@ final class PlaybackEngine {
     @ObservationIgnored private var audioGroup: AVMediaSelectionGroup?
     @ObservationIgnored private var subtitleGroup: AVMediaSelectionGroup?
 
+    /// Set while a seek of yours is loading: the rate to go on at once it lands, 0 to stay paused.
+    @ObservationIgnored private var rateAfterSeek: Float?
+    /// Counts seeks, so that only the latest one is acted on.
+    @ObservationIgnored private var seekNumber = 0
     @ObservationIgnored private var seekingToStart = false
     @ObservationIgnored private var startTime: TimeInterval?
     @ObservationIgnored private var timeObserver: Any?
@@ -102,14 +106,18 @@ final class PlaybackEngine {
             },
             player.observe(\.timeControlStatus, options: options) { [weak self] player, _ in
                 let waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
-                let paused = player.timeControlStatus == .paused
                 Task { @MainActor in
-                    self?.isPaused = paused
-                    self?.isBuffering = waiting
+                    self?.statusChanged()
                     if waiting { await self?.endIfStuck() }
                 }
             },
         ]
+    }
+
+    private func statusChanged() {
+        // Held for a seek isn't paused: it goes on by itself.
+        isPaused = player.timeControlStatus == .paused && (rateAfterSeek ?? 0) == 0
+        isBuffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
     }
 
     /// Waiting for more within seconds of the end, with nothing more coming.
@@ -140,7 +148,8 @@ final class PlaybackEngine {
     }
 
     private func update(_ time: CMTime) {
-        if time.isNumeric && !seekingToStart { currentTime = time.seconds }
+        // Until a seek lands the player still tells the old time, which would undo the move.
+        if time.isNumeric && !seekingToStart && rateAfterSeek == nil { currentTime = time.seconds }
         guard let item = player.currentItem else { return }
         if item.duration.isNumeric && item.duration.seconds > 0 {
             duration = item.duration.seconds
@@ -214,27 +223,85 @@ final class PlaybackEngine {
 
     func play(rate: Double = 1) {
         player.defaultRate = Float(rate)
-        player.playImmediately(atRate: Float(rate))
+        if rateAfterSeek != nil {
+            rateAfterSeek = Float(rate)
+            statusChanged()
+        } else {
+            player.playImmediately(atRate: Float(rate))
+        }
     }
 
-    func pause() { player.pause() }
+    func pause() {
+        if rateAfterSeek != nil { rateAfterSeek = 0 }
+        player.pause()
+        statusChanged()
+    }
 
     func setRate(_ rate: Double) {
         player.defaultRate = Float(rate)
-        if player.rate != 0 { player.rate = Float(rate) }
+        if let held = rateAfterSeek {
+            if held != 0 { rateAfterSeek = Float(rate) }
+        } else if player.rate != 0 {
+            player.rate = Float(rate)
+        }
     }
 
+    /// Moves to `seconds`. The picture holds until the new place has loaded, rather than playing on
+    /// from the old one, and `currentTime` is the new place from the start.
     func seek(to seconds: TimeInterval) {
+        // Just short of the end, so that playing on from there reaches it.
+        let target = max(0, duration > 1 ? min(seconds, duration - 1) : seconds)
+        currentTime = target
+        guard player.currentItem?.status == .readyToPlay else {
+            // Too early to seek: start there instead.
+            startTime = target
+            seekingToStart = true
+            return
+        }
         // A seek of your own replaces the resume.
         startTime = nil
         seekingToStart = false
-        let target = CMTime(seconds: max(0, seconds), preferredTimescale: 600)
-        currentTime = max(0, seconds)
-        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: CMTime(seconds: 0.5, preferredTimescale: 600))
+        seekNumber += 1
+        if rateAfterSeek == nil {
+            rateAfterSeek = player.rate
+            player.pause()
+        }
+        land(target, number: seekNumber)
+        showWait(number: seekNumber)
+    }
+
+    private func land(_ target: TimeInterval, number: Int, attempt: Int = 1) {
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero,
+                    toleranceAfter: CMTime(seconds: 0.5, preferredTimescale: 600)) { [weak self] finished in
+            Task { @MainActor in
+                // A newer seek takes over from this one.
+                guard let self, self.seekNumber == number else { return }
+                if !finished && attempt < 5 {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    if self.seekNumber == number { self.land(target, number: number, attempt: attempt + 1) }
+                    return
+                }
+                let rate = self.rateAfterSeek ?? 0
+                self.rateAfterSeek = nil
+                if rate != 0 { self.player.playImmediately(atRate: rate) }
+                self.statusChanged()
+            }
+        }
+    }
+
+    /// A seek that takes a moment shows the spinner.
+    private func showWait(number: Int) {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard let self, self.seekNumber == number, self.rateAfterSeek != nil else { return }
+            self.isBuffering = true
+        }
     }
 
     /// Stops playback and releases observers (call when the player closes).
     func stop() {
+        seekNumber += 1
+        rateAfterSeek = nil
         player.pause()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
